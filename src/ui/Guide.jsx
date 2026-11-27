@@ -83,7 +83,7 @@ export function Guide({ onBack }) {
         <Section title="HEALTH AND RECOVERY">
           <p>Characters can lose health through enemy attacks, collisions and hard landings.</p>
           <p>If a character's health reaches zero, they may be killed, captured by the enemy or rescued by local inhabitants.</p>
-          <p>Health can be recovered by resting at settlements, receiving first aid or through the recovery provided when watches are synchronised.</p>
+          <p>Health can be recovered by resting in a house, church, police station or watchtower, or by receiving first aid. Synchronising watches does not heal anyone: a character who doesn't rest in a building recovers nothing.</p>
           <p>Captured team members can be rescued by destroying the enemy-held police station where they are being detained.</p>
           <p>Remember that every character is important to the resistance. Losing team members reduces your ability to operate across the island, while having no free characters remaining will result in defeat.</p>
         </Section>

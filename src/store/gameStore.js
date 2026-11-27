@@ -12,7 +12,8 @@ const CAPTURE_RADIUS = 400   // m — an enemy vehicle this close means capture
 const DOWN_HEALTH    = 25    // health after being captured or rescued
 
 // Healing (owner 2026-11-07: no stamina or body parts; health is the only condition).
-// Resting for a whole sync period heals REST_HEALTH × the place's rate; less time, pro rata.
+// A REST tile used with a whole sync period left heals REST_HEALTH × the building's rate; less time, pro rata.
+// It's the only healing over time: the sync itself heals nothing (2026-11-27).
 const REST_RATE      = { high: 1.0, moderate: 0.6, low: 0.35, minimal: 0.1 }
 const REST_HEALTH    = 30
 const REST_FULL_MINS = 120  // a whole sync period
@@ -730,42 +731,10 @@ export const useGameStore = create(
 
     const rt = s.reportTime
 
-    // Spare time before the sync is rest: health heals at the rest rate of where each character is
-    const BUILDING_TIER = {
-      house: 'high', store: 'high', church: 'high', police_station: 'high',
-      garage: 'moderate', paramotor_hanger: 'moderate',
-      synthesis_factory: 'low', magazine: 'low', bunker: 'low',
-    }
-
-    function recoveryTier(pos) {
-      if (!pos) return 'minimal'
-      const nearest = s.settlements.reduce((best, se) => {
-        const d = Math.hypot(se.x - pos.x, se.z - pos.z)
-        return d < best.d ? { se, d } : best
-      }, { se: null, d: Infinity })
-      if (!nearest.se || nearest.d > 60) return 'minimal'
-      return nearest.se.buildings
-        .map(b => BUILDING_TIER[b])
-        .filter(Boolean)
-        .reduce((best, t) => {
-          const order = ['high', 'moderate', 'low', 'minimal']
-          return order.indexOf(t) < order.indexOf(best) ? t : best
-        }, 'minimal')
-    }
-
-    function applyRest(personalTime, health, pos) {
-      const restMins = rt - personalTime
-      if (restMins <= 0) return health
-      const f = Math.min(1, restMins / REST_FULL_MINS)
-      return Math.min(100, health + Math.round(REST_HEALTH * REST_RATE[recoveryTier(pos)] * f))
-    }
-
-    // Every watch moves up to the report time; only free team members rest, each where they are
+    // Every watch moves up to the report time. Spare time heals nothing: only a REST tile in a
+    // building does (owner decision 2026-11-27; until then spare time healed by location)
     let newAllies = withActive(s.allies, s.activeAllyId, s.player).map(a => ({
       ...a,
-      health: a.status === 'recruited' && s.recruitedAllies.includes(a.id)
-        ? applyRest(a.personalTime, a.health ?? 100, charPosition(a))
-        : a.health,
       personalTime: Math.max(a.personalTime, rt),
     }))
 
