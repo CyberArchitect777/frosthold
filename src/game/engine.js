@@ -5,6 +5,8 @@ import { initTerrain, sampleHeight } from './terrain.js'
 
 const CHUNK_SIZE = 500  // metres per terrain chunk
 const TREE_CELL  = 4    // metres per grid square for tree collision lookups
+const GUN_COOLDOWN_MS     = 250   // C13: at most 4 rounds a second (a kill takes about 2.5 s from the snowcat)
+const MISSILE_COOLDOWN_MS = 1000  // and one missile a second
 
 // Half-width (x) and half-depth (z) of each building's footprint, in metres —
 // used for its foundation and for collisions
@@ -928,6 +930,21 @@ export class GameEngine {
       vz: hz / totalMag * SPEED,
     })
     this._audio?.playMissileLaunch()
+  }
+
+  // One shot from the active weapon, only in combat with a target and once the weapon is ready
+  // (I1: no ammo spent when it can't fire; C13: a fire-rate limit). spend() takes the round or
+  // missile from the store and returns false if there's none left.
+  tryFire(weapon, spend) {
+    if (!this._combatActive || !this._nearestCombatEnemy()) return false
+    const now = performance.now()
+    this._weaponReadyAt ??= {}
+    if (now < (this._weaponReadyAt[weapon] ?? 0)) return false
+    if (!spend()) return false
+    this._weaponReadyAt[weapon] = now + (weapon === 'gun' ? GUN_COOLDOWN_MS : MISSILE_COOLDOWN_MS)
+    if (weapon === 'gun') this.fireGun()
+    else this.fireMissile()
+    return true
   }
 
   fireGun() {

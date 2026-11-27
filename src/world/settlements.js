@@ -87,7 +87,10 @@ export function generateSettlements(worldSeed) {
       [withPolice[i], withPolice[j]] = [withPolice[j], withPolice[i]]
     }
     for (let i = 0; i < withPolice.length - POLICE_COUNT; i++) {
-      withPolice[i].buildings = withPolice[i].buildings.filter(b => b !== 'police_station')
+      const rest = withPolice[i].buildings.filter(b => b !== 'police_station')
+      // A settlement that had only the station would be left empty: it becomes a house instead (I44).
+      // No rand2() call here, so every other settlement on the island stays the same.
+      withPolice[i].buildings = rest.length ? rest : ['house']
     }
   }
 

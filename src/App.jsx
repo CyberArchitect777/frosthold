@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useGameStore, withActive } from './store/gameStore.js'
+import { useGameStore, withActive, gameResult } from './store/gameStore.js'
 import { useOrientation } from './hooks/useOrientation.js'
 import { useGyroscope } from './hooks/useGyroscope.js'
 import { GameEngine, detectPerformanceTier } from './game/engine.js'
@@ -33,7 +33,8 @@ export default function App() {
   const activeAllyId = useGameStore(s => s.activeAllyId)
 
   const continueGame  = useGameStore(s => s.continueGame)
-  const hasSave       = useGameStore(s => s.hasSave)
+  // Only the title screen needs this: is there an unfinished game to continue?
+  const canContinue   = useGameStore(s => s.gamePhase === 'menu' && s.hasSave && !gameResult(s))
   const setUiMode = useGameStore(s => s.setUiMode)
   const setPerformanceTier = useGameStore(s => s.setPerformanceTier)
   const updatePlayer = useGameStore(s => s.updatePlayer)
@@ -59,7 +60,7 @@ export default function App() {
   const activeWeapon          = useGameStore(s => s.player.activeWeapon)
 
   const [retreatFlash, setRetreatFlash] = useState(false)
-  const [landFirst, setLandFirst] = useState(false)
+  const [leaveBlocked, setLeaveBlocked] = useState(null) // why the 3D view can't be left: 'LAND FIRST' or in combat
   const [nearSettlement, setNearSettlement] = useState(null)
   const [gyroEnabled, setGyroEnabled] = useState(true)
   const [terrainDebug, setTerrainDebug] = useState(null)
@@ -104,7 +105,12 @@ export default function App() {
     if (prevUiMode.current && prevUiMode.current !== 'action' && uiMode === 'action' && !snipeState) {
       engineRef.current?.leaveSettlement()
     }
-    if (prevUiMode.current === 'action' && uiMode === 'hub') {
+    // Any other way out of the 3D view (scope, crash, cover lost, character down) ends a fight as
+    // a retreat, so the Team screen is never left in combat with SYNC only queued (G9)
+    if (prevUiMode.current === 'action' && uiMode !== 'action' && useGameStore.getState().inCombat) {
+      engineRef.current?.endCombat()
+    }
+    if (prevUiMode.current === 'action' && uiMode === 'hub' && gamePhase === 'playing') {
       if (nearSettlement) chargeEntryTime()
       const { activeAllyId, player, reportTime } = useGameStore.getState()
       const overrun = (player.personalTime ?? 720) >= reportTime
@@ -112,6 +118,18 @@ export default function App() {
     }
     prevUiMode.current = uiMode
   }, [uiMode]) // eslint-disable-line
+
+  // Out of play (title or end screen): App stays mounted, so clear what belonged to
+  // that game before another starts (G12), and stop its sound
+  useEffect(() => {
+    if (gamePhase === 'playing') return
+    setNearSettlement(null)
+    setProfileAllyId(undefined)
+    setSnipeState(null)
+    setSnipeFlash(null)
+    setRetreatFlash(false)
+    audioRef.current?.suspend()
+  }, [gamePhase])
 
   // Initialize Three.js engine when canvas is ready and game starts
   useEffect(() => {
@@ -198,6 +216,17 @@ export default function App() {
         setUiMode('hub')
       }
       advanceTime(dt)
+      // G9: the watch ran out mid-fight. The character can't act past the sync time and the sync
+      // waits for the fight to end, so retreat (the vehicles survive) and go to the Team screen.
+      {
+        const s = useGameStore.getState()
+        if (s.inCombat && s.player.personalTime >= s.reportTime) {
+          engine.endCombat()
+          if (snipeStateRef.current) { engine.exitSnipeMode(); setSnipeState(null); setSnipeFlash(null) }
+          setUiMode('hub')
+          return
+        }
+      }
       setNearSettlement(nearSettlement ?? null)
       // A new object each frame re-renders all of App, so only while the debug readout is on (P2)
       if (showDebugRef.current) setTerrainDebug(debug ?? null)
@@ -208,7 +237,9 @@ export default function App() {
     // haven't changed since the engine didn't exist yet.
     const { isPaused: paused, uiMode: mode, player: currentPlayer } = useGameStore.getState()
     engine.setTravelMode(currentPlayer.travelMode)
-    if (paused || mode !== 'action') engine.pause()
+    // init() above woke the sound (it must, from the tap that started the game); keep it quiet
+    // until the 3D view shows, or PLAY AGAIN plays the last game's loops on the Team screen (I47)
+    if (paused || mode !== 'action') { engine.pause(); audioRef.current?.suspend() }
 
     // Place settlement buildings at ally locations
     const { settlements: currentSettlements, enemyVehicles: currentEnemies, abandonedVehicles: currentAbandoned } = useGameStore.getState()
@@ -298,11 +329,14 @@ export default function App() {
     setProfileAllyId(undefined)
   }, [activeAllyId]) // eslint-disable-line
 
-  // Leave the 3D view for the Team screen — not while flying (land first)
+  // Leave the 3D view for the Team screen: not while flying (land first) or in combat (G9: get
+  // clear, 250 m from every enemy, or win; the watch running out retreats automatically, see onUpdate)
   function leaveAction() {
-    if (useGameStore.getState().player.travelMode === 'paramotor') {
-      setLandFirst(true)
-      setTimeout(() => setLandFirst(false), 2000)
+    const { player, inCombat } = useGameStore.getState()
+    const why = player.travelMode === 'paramotor' ? 'LAND FIRST' : inCombat ? 'IN COMBAT — GET CLEAR' : null
+    if (why) {
+      setLeaveBlocked(why)
+      setTimeout(() => setLeaveBlocked(null), 2000)
       return
     }
     setUiMode('hub')
@@ -319,13 +353,16 @@ export default function App() {
   function handleSelectCharacter(id) {
     const before = useGameStore.getState().activeAllyId
     if (id !== before && switchCharacter(id)) {
-      const { player: p, settlements } = useGameStore.getState()
+      const p = useGameStore.getState().player
       engineRef.current?.placePlayer({
         x: p.position.x, z: p.position.z,
         rotationY: p.rotation?.y ?? 0, travelMode: p.travelMode,
       })
-      // The engine only reports the settlement while the 3D view runs; work it out here
-      // (same 8 m radius) so the profile shows the new character's buildings.
+    }
+    // The engine only reports the settlement while the 3D view runs; work it out here (same 8 m
+    // radius) so the profile has the right buildings after a switch, CONTINUE or LOAD FILE (I20).
+    const { activeAllyId, player: p, settlements } = useGameStore.getState()
+    if (id === activeAllyId) {
       const here = settlements.find(s => Math.hypot(s.x - p.position.x, s.z - p.position.z) < 8)
       setNearSettlement(here ? { settlementId: here.id, allyId: here.allyId, x: here.x, z: here.z } : null)
     }
@@ -384,10 +421,13 @@ export default function App() {
   // Keyboard: Tab = strategy hub, Esc = strategy hub, Space = fire in combat / snipe
   useEffect(() => {
     function handleKey(e) {
+      // Only in play: the title, end screens and Options page keep normal keys (Tab moves focus) (I46)
+      if (gamePhase !== 'playing' || showOptions) return
       if (e.code === 'Tab') {
         e.preventDefault()
-        if (uiMode === 'action') leaveAction()
-        else if (canEnterAction()) setUiMode('action')
+        if (snipeStateRef.current) handleExitSnipe() // as Esc and E do (I41)
+        else if (uiMode === 'action') leaveAction()
+        else if (uiMode === 'hub' && canEnterAction()) setUiMode('action') // not from the map (I2)
       }
       if (e.code === 'Escape' && uiMode === 'action') {
         if (snipeStateRef.current) handleExitSnipe()
@@ -399,16 +439,13 @@ export default function App() {
       }
       if (e.code === 'Space' && uiMode === 'action') {
         e.preventDefault()
+        if (e.repeat) return // one shot per press (C13)
         if (snipeStateRef.current) {
           if (gunSightFireRef.current) gunSightFireRef.current()
           else handleSnipeFire()
         } else {
           const weapon = useGameStore.getState().player.activeWeapon ?? 'missile'
-          if (weapon === 'gun') {
-            if (consumeBullet()) engineRef.current?.fireGun()
-          } else {
-            if (consumeMissile()) engineRef.current?.fireMissile()
-          }
+          engineRef.current?.tryFire(weapon, weapon === 'gun' ? consumeBullet : consumeMissile)
         }
       }
       if (e.code === 'KeyG' && uiMode === 'action') {
@@ -418,7 +455,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [uiMode, setUiMode])
+  }, [uiMode, setUiMode, gamePhase, showOptions])
 
   // Click canvas to lock pointer (desktop)
   function handleCanvasClick() {
@@ -465,7 +502,7 @@ export default function App() {
 
   if (gamePhase === 'menu') {
     return <>
-      <TitleScreen onStart={() => useGameStore.getState().newGame()} onContinue={continueGame} hasSave={hasSave} onLoad={loadGame} onOptions={() => setShowOptions(true)} />
+      <TitleScreen onStart={() => useGameStore.getState().newGame()} onContinue={continueGame} canContinue={canContinue} onLoad={loadGame} onOptions={() => setShowOptions(true)} />
       {optionsPage}
     </>
   }
@@ -545,17 +582,17 @@ export default function App() {
         />
       )}
 
-      {/* Can't leave the 3D view while flying */}
-      {uiMode === 'action' && landFirst && (
+      {/* Can't leave the 3D view while flying or in combat (below the combat indicator) */}
+      {uiMode === 'action' && leaveBlocked && (
         <div style={{
-          position: 'fixed', top: 56, left: '50%', transform: 'translateX(-50%)',
+          position: 'fixed', top: inCombat ? 84 : 56, left: '50%', transform: 'translateX(-50%)',
           background: 'rgba(60,40,10,0.9)',
           border: '1px solid rgba(230,176,32,0.7)',
           color: '#e6b020', fontFamily: 'Courier New, monospace',
           fontSize: 11, letterSpacing: 3, padding: '4px 14px',
           borderRadius: 4, zIndex: 150,
         }}>
-          LAND FIRST
+          {leaveBlocked}
         </div>
       )}
 
@@ -975,11 +1012,7 @@ function MobileSpeedControls({ engineRef, inCombat, activeWeapon, travelMode }) 
   function handleFire(e) {
     e.preventDefault()
     const weapon = useGameStore.getState().player.activeWeapon ?? 'missile'
-    if (weapon === 'gun') {
-      if (consumeBullet()) engineRef.current?.fireGun()
-    } else {
-      if (consumeMissile()) engineRef.current?.fireMissile()
-    }
+    engineRef.current?.tryFire(weapon, weapon === 'gun' ? consumeBullet : consumeMissile)
   }
 
   const isParamotor = travelMode === 'paramotor'
@@ -1301,10 +1334,17 @@ function GunSight({ snipeState, snipeFlash, activeWeapon, onFire, onExit, onSwit
 }
 
 // ---- Title Screen ----
-function TitleScreen({ onStart, onContinue, hasSave, onLoad, onOptions }) {
+function TitleScreen({ onStart, onContinue, canContinue, onLoad, onOptions }) {
   const fileInputRef = useRef(null)
   const [loadError, setLoadError] = useState(null)
   const [showGuide, setShowGuide] = useState(false)
+  const [replaceWith, setReplaceWith] = useState(null) // { start } while asking to replace the save
+
+  // There's one autosave, and both NEW GAME and LOAD FILE write over it (I45)
+  function replaceGame(start) {
+    if (canContinue) setReplaceWith({ start })
+    else start()
+  }
 
   function handleFileChange(e) {
     const file = e.target.files?.[0]
@@ -1313,7 +1353,7 @@ function TitleScreen({ onStart, onContinue, hasSave, onLoad, onOptions }) {
     reader.onload = (ev) => {
       try {
         const data = JSON.parse(ev.target.result)
-        if (!data.worldSeed || !data.player || !data.settlements) {
+        if (data.worldSeed == null || !data.player || !data.settlements) { // seed 0 is valid (I34)
           setLoadError('Invalid save file.')
           return
         }
@@ -1322,7 +1362,7 @@ function TitleScreen({ onStart, onContinue, hasSave, onLoad, onOptions }) {
           return
         }
         setLoadError(null)
-        onLoad(data)
+        replaceGame(() => onLoad(data))
       } catch {
         setLoadError('Could not read file.')
       }
@@ -1366,7 +1406,7 @@ function TitleScreen({ onStart, onContinue, hasSave, onLoad, onOptions }) {
         and prevent the takeover before the last fires go cold.
       </div>
 
-      {hasSave && (
+      {canContinue && (
         <button
           onClick={onContinue}
           style={{
@@ -1384,16 +1424,16 @@ function TitleScreen({ onStart, onContinue, hasSave, onLoad, onOptions }) {
         </button>
       )}
       <button
-        onClick={onStart}
+        onClick={() => replaceGame(onStart)}
         style={{
           width: 260,
-          background: hasSave ? 'rgba(14,30,56,0.8)' : 'linear-gradient(to right, #1e3a5f, #2e5a8f)',
-          border: `2px solid ${hasSave ? 'rgba(168,216,234,0.4)' : '#a8d8ea'}`,
+          background: canContinue ? 'rgba(14,30,56,0.8)' : 'linear-gradient(to right, #1e3a5f, #2e5a8f)',
+          border: `2px solid ${canContinue ? 'rgba(168,216,234,0.4)' : '#a8d8ea'}`,
           color: '#a8d8ea', cursor: 'pointer',
           padding: '14px 0', borderRadius: 4,
           fontSize: 16, fontFamily: 'Courier New, monospace',
           letterSpacing: 3, marginBottom: 12,
-          boxShadow: hasSave ? 'none' : '0 0 20px rgba(168,216,234,0.3)',
+          boxShadow: canContinue ? 'none' : '0 0 20px rgba(168,216,234,0.3)',
         }}
       >
         NEW GAME
@@ -1459,10 +1499,53 @@ function TitleScreen({ onStart, onContinue, hasSave, onLoad, onOptions }) {
         <div>E — Enter settlement | Tab — Team screen</div>
         <div>Mobile: Tilt to steer | Portrait for the Team screen</div>
       </div>
+      {replaceWith && (
+        <ReplaceDialog
+          onCancel={() => setReplaceWith(null)}
+          onReplace={() => { setReplaceWith(null); replaceWith.start() }}
+        />
+      )}
       {showGuide && <Guide onBack={() => setShowGuide(false)} />}
 
       <SnowCanvas />
     </div>
+  )
+}
+
+// Asks before the autosave is replaced. A modal <dialog>: Esc cancels, and CANCEL is first so it has focus.
+function ReplaceDialog({ onCancel, onReplace }) {
+  const currentDay = useGameStore(s => s.currentDay)
+  const dialogRef = useRef(null)
+  useEffect(() => { dialogRef.current.showModal() }, [])
+
+  const button = {
+    flex: 1, padding: '12px 0', borderRadius: 4, cursor: 'pointer',
+    fontSize: 14, fontFamily: 'Courier New, monospace', letterSpacing: 3,
+  }
+  return (
+    <dialog
+      ref={dialogRef}
+      onCancel={onCancel}
+      onKeyDown={e => e.stopPropagation()} // keep the game's Tab and E shortcuts out of it
+      style={{
+        margin: 'auto', width: 'min(340px, 90vw)', padding: 20,
+        background: '#0e1e38', color: '#a8d8ea',
+        border: '1px solid rgba(168,216,234,0.5)', borderRadius: 6,
+        fontFamily: 'Courier New, monospace', textAlign: 'center',
+      }}
+    >
+      <div style={{ fontSize: 13, lineHeight: 1.7, marginBottom: 18 }}>
+        This will replace your current game (day {currentDay}). Continue?
+      </div>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <button onClick={onCancel} style={{ ...button, background: '#1e3a5f', border: '2px solid #a8d8ea', color: '#a8d8ea' }}>
+          CANCEL
+        </button>
+        <button onClick={onReplace} style={{ ...button, background: 'transparent', border: '2px solid rgba(220,80,80,0.6)', color: '#ee9999' }}>
+          REPLACE
+        </button>
+      </div>
+    </dialog>
   )
 }
 

@@ -65,9 +65,9 @@ export function PauseMenu() {
           <div style={{ fontSize: 10, color: '#666', marginTop: 8 }}>
             <div>WASD / Arrow Keys — Move</div>
             <div>Mouse — Look around (click to lock)</div>
-            <div>Tab — Strategy Map</div>
-            <div>E — Interact</div>
-            <div>Esc — Pause / Unpause</div>
+            <div>Space — Fire | G — Weapon</div>
+            <div>E — Enter settlement</div>
+            <div>Tab / Esc — Team screen</div>
           </div>
         </div>
       </div>

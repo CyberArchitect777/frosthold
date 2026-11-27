@@ -64,6 +64,8 @@ export class PlayerController {
     // Kept so dispose() can remove them (P5)
     this._onKeyDown = e => { this.keys[e.code] = true }
     this._onKeyUp   = e => { this.keys[e.code] = false }
+    // A key released in another window never sends keyup here, so forget held keys (I49)
+    this._onBlur    = () => { this.keys = {} }
     // Pointer lock for desktop mouse look
     this._onPointerLockChange = () => {
       this.isPointerLocked = document.pointerLockElement !== null
@@ -78,6 +80,7 @@ export class PlayerController {
     }
     window.addEventListener('keydown', this._onKeyDown)
     window.addEventListener('keyup',   this._onKeyUp)
+    window.addEventListener('blur',    this._onBlur)
     document.addEventListener('pointerlockchange', this._onPointerLockChange)
     document.addEventListener('mousemove', this._onMouseMove)
   }
@@ -115,11 +118,13 @@ export class PlayerController {
   }
 
   update(dt) {
+    const px = this.position.x, pz = this.position.z
     switch (this.travelMode) {
       case 'ski':        this._updateSkiing(dt); break
       case 'snowcat':    this._updateSnowcat(dt); break
       case 'paramotor': this._updateParamotor(dt); break
     }
+    if (this.travelMode !== 'paramotor') this._keepOutOfSea(px, pz)
 
     this._applyGround()
     this._updateCamera()
@@ -352,6 +357,21 @@ export class PlayerController {
     }
   }
 
+  // The sea can't be crossed on skis or by snowcat (I43). A step that ends in water is undone unless
+  // it climbs (wading back out); along the shore the player slides on whichever axis stays dry.
+  _keepOutOfSea(px, pz) {
+    const nx = this.position.x, nz = this.position.z
+    const h = sampleHeight(nx, nz)
+    if (h >= 0 || h > sampleHeight(px, pz)) return
+    if (sampleHeight(nx, pz) >= 0)      { this.position.x = nx; this.position.z = pz; this.velocity.z = 0 }
+    else if (sampleHeight(px, nz) >= 0) { this.position.x = px; this.position.z = nz; this.velocity.x = 0 }
+    else {
+      this.position.x = px; this.position.z = pz
+      this.velocity.x = 0; this.velocity.z = 0
+      this._skiingActive = false
+    }
+  }
+
   _applyGround() {
     if (this.travelMode === 'paramotor') return
 
@@ -418,6 +438,7 @@ export class PlayerController {
   dispose() {
     window.removeEventListener('keydown', this._onKeyDown)
     window.removeEventListener('keyup',   this._onKeyUp)
+    window.removeEventListener('blur',    this._onBlur)
     document.removeEventListener('pointerlockchange', this._onPointerLockChange)
     document.removeEventListener('mousemove', this._onMouseMove)
   }

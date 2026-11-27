@@ -30,6 +30,7 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
   const inCombat          = useGameStore(s => s.inCombat)
   const settlements       = useGameStore(s => s.settlements)
   const sabotagedBuildings  = useGameStore(s => s.sabotagedBuildings)
+  const contestedSettlements = useGameStore(s => s.contestedSettlements)
   const capturedSettlements = useGameStore(s => s.capturedSettlements)
 
   const restAtBuilding   = useGameStore(s => s.restAtBuilding)
@@ -135,15 +136,17 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
               (a.id === charSettlement.allyId || a.heldAt === charSettlement.id))
             if (isCaptured && prisoners.length > 0) {
               const names = prisoners.map(a => a.name).join(', ')
+              // Needs and uses one dynamite (I51)
+              const armed = player.dynamite > 0
               customTile = {
                 label: 'POLICE · RESCUE',
-                sub: `Blow up station — free ${names}`,
+                sub: armed ? `Blow up station — free ${names}` : `Needs dynamite — to free ${names}`,
                 icon: '🧨', tileType: 'rescue', buildingType: 'police_station',
-                danger: true, highlight: true,
-                action: () => {
-                  sabotageBuilding(charSettlement.id, 'police_station')
-                  flash(`${names} freed — ${prisoners.length > 1 ? 'join' : 'joins'} the resistance`)
-                },
+                danger: true, highlight: armed,
+                action: armed ? () => {
+                  if (sabotageBuilding(charSettlement.id, 'police_station'))
+                    flash(`${names} freed — ${prisoners.length > 1 ? 'join' : 'joins'} the resistance`)
+                } : null,
               }
             } else if (!isCaptured && stationAlly?.status === 'free') {
               customTile = {
@@ -165,7 +168,12 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
           case 'bunker':  action = rest; break
           case 'sabotage':
             if (player.dynamite > 0) {
-              action = () => { sabotageBuilding(charSettlement.id, bType); flash('Factory destroyed') }
+              // Only a factory the enemy holds or besieges hurts them (I50)
+              const enemyThere = isCaptured || contestedSettlements.some(c => c.id === charSettlement.id)
+              action = () => {
+                if (sabotageBuilding(charSettlement.id, bType))
+                  flash(enemyThere ? 'Factory destroyed — the enemy is shaken' : 'Factory destroyed — the enemy can never use it')
+              }
             }
             break
         }

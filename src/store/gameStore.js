@@ -88,6 +88,20 @@ function enemyTargetForce(syncs) {
   return Math.min(ENEMY_CAP, ENEMY_START + Math.floor(syncs / ENEMY_GROW_SYNCS))
 }
 
+// How the game stands: 'won', 'lost', or null while it's still on. gamePhase isn't saved,
+// so this is also how a saved game is known to have finished (G11).
+export function gameResult(s) {
+  if (!s.allies.some(a => a.status === 'recruited' && s.recruitedAllies.includes(a.id))) return 'lost'
+  if (s.enemyMorale <= 0 || s.currentDay >= s.collapseDay) return 'won'
+  if (s.totalHeatMines > 0 && s.capturedHeatMines >= s.totalHeatMines) return 'lost'
+  return null
+}
+
+// Collapse day after a success: earlier, but no nearer than 2 days away, and never later (G10)
+function hastenCollapse(s, days) {
+  return Math.min(s.collapseDay, Math.max(s.currentDay + 2, s.collapseDay - days))
+}
+
 function spawnEnemy(invasionPoint, i) {
   return {
     id: `ev_${Date.now()}_${i}`,
@@ -111,15 +125,21 @@ function batchedStorage() {
     if (!pending) return
     const [name, value] = pending
     pending = null
+    if (typeof localStorage === 'undefined') return
     try { localStorage.setItem(name, JSON.stringify(value)) }
     catch (e) { console.warn('Frosthold: could not save', e) }
   }
-  window.addEventListener('pagehide', flush)
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flush()
-  })
+  // Not in plain Node (headless checks import this file without a browser) (S9)
+  const browser = typeof window !== 'undefined'
+  if (browser) {
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush()
+    })
+  }
   return {
     getItem(name) {
+      if (typeof localStorage === 'undefined') return null
       const str = localStorage.getItem(name)
       return str ? JSON.parse(str) : null
     },
@@ -131,7 +151,7 @@ function batchedStorage() {
       pending = null
       clearTimeout(timer)
       timer = null
-      localStorage.removeItem(name)
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(name)
     },
   }
 }
@@ -257,7 +277,8 @@ export const useGameStore = create(
   continueGame() {
     // Re-seed terrain (lives outside Zustand, not persisted)
     initTerrain(get().worldSeed)
-    set({ gamePhase: 'playing', uiMode: 'hub', isPaused: false, inCombat: false, pendingSync: false })
+    const gamePhase = gameResult(get()) ?? 'playing'
+    set({ gamePhase, uiMode: 'hub', isPaused: false, inCombat: false, pendingSync: false })
   },
 
   loadGame(savedState) {
@@ -267,7 +288,7 @@ export const useGameStore = create(
       // Older save files don't have these
       usedSupplies: [], periodStats: { ...NO_STATS }, situationReport: null,
       ...savedState,
-      gamePhase: 'playing',
+      gamePhase: gameResult({ ...get(), ...savedState }) ?? 'playing',
       uiMode: 'hub',
       isPaused: false,
       inCombat: false,
@@ -302,7 +323,8 @@ export const useGameStore = create(
       return { player: { ...s.player, health } }
     })
     const s = get()
-    if (s.activeAllyId && s.player.health <= 0) s.characterDown()
+    // Not once the game is over: a hit in the same frame as the winning kill can't undo it
+    if (s.gamePhase === 'playing' && s.activeAllyId && s.player.health <= 0) s.characterDown()
   },
 
   // The active character's health reached 0 (G5): killed, captured or rescued by locals.
@@ -414,9 +436,9 @@ export const useGameStore = create(
   // Building interactions
   // Resting uses up the rest of the period until sync. Recovery scales with the time rested:
   // a full period (REST_FULL_MINS) gives the full amount for the building.
-  // Returns false if there's no time left to rest.
+  // Returns false if there's no time left to rest, or in combat (G9: it would freeze the character mid-fight).
   restAtBuilding(rate = 'high') {
-    if (get().reportTime - get().player.personalTime <= 0) return false
+    if (get().inCombat || get().reportTime - get().player.personalTime <= 0) return false
     const m = REST_RATE[rate] ?? 1.0
     set(s => {
       const mins = s.reportTime - s.player.personalTime
@@ -516,18 +538,26 @@ export const useGameStore = create(
     return true
   },
 
+  // Blowing up a factory, or a police station to free its prisoners, needs and uses one dynamite (I51).
+  // A factory only hurts the enemy (morale, collapse day) if they hold or besiege it; blowing up a
+  // safe one just stops it ever cloning vehicles (I50). Returns false if refused.
   sabotageBuilding(settlementId, buildingType) {
     const key = `${settlementId}:${buildingType}`
+    const s0 = get()
+    if (s0.gamePhase !== 'playing' || s0.sabotagedBuildings.includes(key)) return false
+    const usesDynamite = buildingType === 'synthesis_factory' || buildingType === 'police_station'
+    if (usesDynamite && s0.player.dynamite <= 0) return false
+    const enemyThere = s0.capturedSettlements.includes(settlementId) ||
+      s0.contestedSettlements.some(c => c.id === settlementId)
     // Political pressure gained and days removed per sabotage type
     const SABOTAGE_FX = {
-      synthesis_factory: { morale: 5, days: 3 },
+      synthesis_factory: enemyThere ? { morale: 5, days: 3 } : { morale: 0, days: 0 },
     }
     const fx = SABOTAGE_FX[buildingType] ?? { morale: 3, days: 1 }
     set(s => {
-      if (s.sabotagedBuildings.includes(key)) return {}
       const newSabotaged = [...s.sabotagedBuildings, key]
       const newMorale = Math.max(0, s.enemyMorale - fx.morale)
-      const newCollapseDay = Math.max(s.currentDay + 2, s.collapseDay - fx.days)
+      const newCollapseDay = fx.days ? hastenCollapse(s, fx.days) : s.collapseDay
 
       // Police station in captured settlement: free its own officer and any team members held there
       let alliesUpdate = {}
@@ -558,9 +588,7 @@ export const useGameStore = create(
       const playerUpdate = {
         ...s.player,
         reputation: s.player.reputation + 5,
-        dynamite: buildingType === 'synthesis_factory'
-          ? Math.max(0, s.player.dynamite - 1)
-          : s.player.dynamite,
+        dynamite: usesDynamite ? s.player.dynamite - 1 : s.player.dynamite,
       }
       return {
         sabotagedBuildings: newSabotaged,
@@ -572,6 +600,7 @@ export const useGameStore = create(
         ...alliesUpdate,
       }
     })
+    return true
   },
 
   // Save the active character's live copy into their record and load another character.
@@ -598,7 +627,8 @@ export const useGameStore = create(
       const type = s.player.vehicle
       // No vehicle to leave, but never stay in a vehicle mode without one
       if (!type) return s.player.travelMode === 'ski' ? {} : { player: { ...s.player, travelMode: 'ski' } }
-      const abandoned = { id: `v_${Date.now()}`, type, x: s.player.position.x, z: s.player.position.z }
+      // The vehicle keeps its own fuel for whoever collects it (I40)
+      const abandoned = { id: `v_${Date.now()}`, type, x: s.player.position.x, z: s.player.position.z, fuel: s.player.fuel }
       return {
         abandonedVehicles: [...s.abandonedVehicles, abandoned],
         player: { ...s.player, vehicle: null, travelMode: 'ski' },
@@ -613,7 +643,8 @@ export const useGameStore = create(
       if (!v) return {}
       return {
         abandonedVehicles: s.abandonedVehicles.filter(av => av.id !== vehicleId),
-        player: { ...s.player, vehicle: v.type, travelMode: v.type, ...(v.type === 'snowcat' ? { fuel: 50 } : {}) },
+        // Older saves have no fuel on the record: a snowcat came with 50, a paramotor with the collector's
+        player: { ...s.player, vehicle: v.type, travelMode: v.type, fuel: v.fuel ?? (v.type === 'snowcat' ? 50 : s.player.fuel) },
       }
     })
   },
@@ -624,11 +655,15 @@ export const useGameStore = create(
       if (!s.enemyVehicles.some(v => v.id === vehicleId)) return {}
       // Destroying a besieging vehicle breaks the siege and brings collapse closer
       const besieging = s.contestedSettlements.some(c => c.vehicleId === vehicleId)
+      const enemyMorale = Math.max(0, s.enemyMorale - KILL_MORALE)
+      const won = s.gamePhase === 'playing' && enemyMorale <= 0
       return {
+        // A kill that breaks their will wins there and then (I14), leaving the 3D view
+        ...(won && { gamePhase: 'won', uiMode: 'hub' }),
         enemyVehicles: s.enemyVehicles.filter(v => v.id !== vehicleId),
         contestedSettlements: s.contestedSettlements.filter(c => c.vehicleId !== vehicleId),
-        enemyMorale: Math.max(0, s.enemyMorale - KILL_MORALE),
-        collapseDay: besieging ? Math.max(s.currentDay + 2, s.collapseDay - SIEGE_BROKEN_DAYS) : s.collapseDay,
+        enemyMorale,
+        collapseDay: besieging ? hastenCollapse(s, SIEGE_BROKEN_DAYS) : s.collapseDay,
         player: { ...s.player, reputation: s.player.reputation + 10 },
         periodStats: { ...s.periodStats, kills: s.periodStats.kills + 1 },
       }
@@ -685,6 +720,7 @@ export const useGameStore = create(
   // Also runs the enemy invasion phase.
   synchroniseWatches() {
     const s = get()
+    if (s.gamePhase !== 'playing') return // a sync queued in combat, and the game has since ended
 
     // If combat is active, queue the sync and return; App.jsx fires it on exitCombat
     if (s.inCombat) {
@@ -815,8 +851,7 @@ export const useGameStore = create(
     }
 
     // 6. Win / lose conditions. The day comes from the team clock (minutes since day 1 00:00).
-    const won = enemyMorale <= 0 || currentDay >= collapseDay
-    const lost = s.totalHeatMines > 0 && capturedHeatMines >= s.totalHeatMines
+    const result = gameResult({ ...s, allies: newAllies, enemyMorale, currentDay, collapseDay, capturedHeatMines })
 
     // 7. Situation report: where things stand, and what changed since the last report
     const prev = s.situationReport
@@ -859,7 +894,7 @@ export const useGameStore = create(
       collapseDay,
       player: s.activeAllyId ? { ...newAllies.find(a => a.id === s.activeAllyId) } : s.player,
       allies: newAllies,
-      gamePhase: won ? 'won' : lost ? 'lost' : s.gamePhase,
+      gamePhase: result ?? s.gamePhase,
       enemyVehicles,
       capturedSettlements,
       contestedSettlements,
