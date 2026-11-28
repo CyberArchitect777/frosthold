@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#071224"/>
+      <stop offset="1" stop-color="#1d3d66"/>
+    </linearGradient>
+    <linearGradient id="rock" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5d7c9c"/>
+      <stop offset="1" stop-color="#2b4566"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd27a"/>
+      <stop offset="0.35" stop-color="#ff8a2a" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ff5a1a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <!-- stars / snow -->
+  <g fill="#cfe6f5" opacity="0.8">
+    <circle cx="120" cy="120" r="5"/><circle cx="380" cy="100" r="4"/><circle cx="300" cy="150" r="3"/>
+    <circle cx="190" cy="175" r="3"/><circle cx="410" cy="190" r="5"/><circle cx="95" cy="230" r="3"/>
+  </g>
+  <!-- back peak -->
+  <path d="M250 250 L345 150 L520 345 L520 400 L250 400 Z" fill="#34557c"/>
+  <path d="M345 150 L313 184 L330 194 L345 182 L362 198 L378 186 Z" fill="#dcecf7"/>
+  <!-- main peak -->
+  <path d="M60 400 L215 118 L380 400 Z" fill="url(#rock)"/>
+  <path d="M215 118 L160 218 L190 236 L215 210 L243 240 L270 220 Z" fill="#f4faff"/>
+  <!-- snow field -->
+  <path d="M0 380 Q130 350 256 372 T512 368 L512 512 L0 512 Z" fill="#e9f3fa"/>
+  <path d="M0 420 Q150 398 300 418 T512 412 L512 512 L0 512 Z" fill="#cfe1ee"/>
+  <!-- the warm hold: a lit hut in the snow -->
+  <circle cx="256" cy="392" r="78" fill="url(#glow)"/>
+  <path d="M226 400 L226 372 L256 350 L286 372 L286 400 Z" fill="#3a2a1e"/>
+  <path d="M220 374 L256 346 L292 374" fill="none" stroke="#f4faff" stroke-width="7" stroke-linejoin="round"/>
+  <rect x="248" y="378" width="16" height="22" fill="#ffc25a"/>
+</svg>

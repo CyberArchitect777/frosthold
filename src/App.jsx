@@ -23,7 +23,10 @@ export default function App() {
   // One AudioManager per App mount, made on first need (game start or the Options test buttons)
   const getAudio = () => audioRef.current ?? (audioRef.current = new AudioManager(useSettings.getState().soundStyle))
   const orientation = useOrientation()
-  const gyro = useGyroscope()
+  // Tilt readings go straight to the engine (no App re-render per reading, P12), while
+  // tilt steering is on, the sensor is live and the scope isn't up
+  const tiltLiveRef = useRef(false)
+  const gyro = useGyroscope((gamma, beta) => { if (tiltLiveRef.current) engineRef.current?.setGyroInput(gamma, beta) })
 
   const gamePhase = useGameStore(s => s.gamePhase)
   const uiMode = useGameStore(s => s.uiMode)
@@ -307,14 +310,11 @@ export default function App() {
     engineRef.current?.setTravelMode(storeTravelMode)
   }, [storeTravelMode])
 
-  // Pipe gyroscope to engine (only when enabled, never in snipe mode)
+  // Tilt steering only when enabled, never in snipe mode; level the controls when it stops
   useEffect(() => {
-    if (!gyro.permitted || !gyroEnabled || snipeState) {
-      engineRef.current?.setGyroInput(0, 0)
-      return
-    }
-    engineRef.current?.setGyroInput(gyro.gamma, gyro.beta)
-  }, [gyro.gamma, gyro.beta, gyro.permitted, gyroEnabled, snipeState])
+    tiltLiveRef.current = gyro.active && gyroEnabled && !snipeState
+    if (!tiltLiveRef.current) engineRef.current?.setGyroInput(0, 0)
+  }, [gyro.active, gyroEnabled, snipeState])
 
   // Active character went down (killed, captured or rescued): stop combat and sniping,
   // and show the Team screen so the owner can pick who to play next.
@@ -641,29 +641,33 @@ export default function App() {
         >DEBUG {showDebug ? 'ON' : 'OFF'}</button>
       )}
 
-      {/* Gyro toggle — hidden in snipe mode */}
-      {uiMode === 'action' && !snipeState && gyro.permitted && (
+      {/* Gyro toggle — hidden in snipe mode. On iOS the first tap asks for the sensor (I48) */}
+      {uiMode === 'action' && !snipeState && (gyro.active || gyro.needsPermission) && (
         <button
           onClick={() => {
+            if (gyro.needsPermission) {
+              gyro.requestPermission().then(ok => { if (ok) { setGyroEnabled(true); gyro.recalibrate() } })
+              return
+            }
             const next = !gyroEnabled
             setGyroEnabled(next)
             if (next) gyro.recalibrate()
           }}
           style={{
             position: 'fixed', top: 52, right: 12,
-            background: gyroEnabled ? 'rgba(20,50,20,0.9)' : 'rgba(10,22,40,0.8)',
-            border: `1px solid ${gyroEnabled ? 'rgba(100,220,100,0.5)' : 'rgba(168,216,234,0.4)'}`,
-            color: gyroEnabled ? '#80ee80' : '#a8d8ea',
+            background: gyro.active && gyroEnabled ? 'rgba(20,50,20,0.9)' : 'rgba(10,22,40,0.8)',
+            border: `1px solid ${gyro.active && gyroEnabled ? 'rgba(100,220,100,0.5)' : 'rgba(168,216,234,0.4)'}`,
+            color: gyro.active && gyroEnabled ? '#80ee80' : '#a8d8ea',
             cursor: 'pointer',
             padding: '6px 10px', borderRadius: 4, fontSize: 11,
             fontFamily: 'Courier New, monospace', zIndex: 150,
             letterSpacing: 1,
           }}
-        >GYRO {gyroEnabled ? 'ON' : 'OFF'}</button>
+        >GYRO {gyro.active && gyroEnabled ? 'ON' : 'OFF'}</button>
       )}
 
       {/* Gyro calibrate — hidden in snipe mode */}
-      {uiMode === 'action' && !snipeState && gyro.permitted && gyroEnabled && (
+      {uiMode === 'action' && !snipeState && gyro.active && gyroEnabled && (
         <button
           onClick={() => gyro.recalibrate()}
           style={{

@@ -9,7 +9,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/*.png', '*.svg'],
+      includeAssets: ['icons/*.png', 'icons/*.svg', '*.svg'],
       manifest: {
         name: 'Frosthold',
         short_name: 'Frosthold',
@@ -21,7 +21,9 @@ export default defineConfig({
         theme_color: '#1e3a5f',
         icons: [
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          // Same art; the hut and peaks sit inside the central safe zone, so phones may crop it to a shape
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
       },
       workbox: {

@@ -5,6 +5,9 @@ import { initTerrain, sampleHeight } from './terrain.js'
 
 const CHUNK_SIZE = 500  // metres per terrain chunk
 const TREE_CELL  = 4    // metres per grid square for tree collision lookups
+const SETTLEMENT_VIEW_DIST = 700 // m — settlements further away are hidden (P4)
+const BUILDING_CELL = 16          // m — grid square for building collision lookups (P11)
+const NO_BUILDINGS = []
 const GUN_COOLDOWN_MS     = 250   // C13: at most 4 rounds a second (a kill takes about 2.5 s from the snowcat)
 const MISSILE_COOLDOWN_MS = 1000  // and one missile a second
 
@@ -322,17 +325,30 @@ export class GameEngine {
       }
     }
 
-    // Add missing chunks in 5×5 grid around player
+    // Missing chunks in the 5×5 grid around the player (P7): the 3×3 nearest are built now (only
+    // after a jump, e.g. start-up or switching character: walking over a boundary they already
+    // exist), the outer ring is queued nearest first and built one per frame by _buildQueuedChunk
+    this._chunkQueue = []
     for (let dz = -2; dz <= 2; dz++) {
       for (let dx = -2; dx <= 2; dx++) {
         const nx = cx + dx, nz = cz + dz
-        const nk = `${nx},${nz}`
-        if (this._chunks.has(nk)) continue
-        const mesh = this._buildChunk(nx, nz)
-        this.scene.add(mesh)
-        this._chunks.set(nk, mesh)
+        if (this._chunks.has(`${nx},${nz}`)) continue
+        if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) this._addChunk(nx, nz)
+        else this._chunkQueue.push([nx, nz, dx * dx + dz * dz])
       }
     }
+    this._chunkQueue.sort((a, b) => a[2] - b[2])
+  }
+
+  _addChunk(cx, cz) {
+    const mesh = this._buildChunk(cx, cz)
+    this.scene.add(mesh)
+    this._chunks.set(`${cx},${cz}`, mesh)
+  }
+
+  _buildQueuedChunk() {
+    const next = this._chunkQueue?.shift()
+    if (next && !this._chunks.has(`${next[0]},${next[1]}`)) this._addChunk(next[0], next[1])
   }
 
   _onResize() {
@@ -480,6 +496,8 @@ export class GameEngine {
     }
 
     this._rebuildTerrain(playerState.position.x, playerState.position.z)
+    this._buildQueuedChunk()
+    this._cullSettlements()
 
     // Keep shadow camera centred on player
     if (this.sun) {
@@ -531,7 +549,7 @@ export class GameEngine {
       const CRASH_SPEED = 4  // m/s
       const p = this.player.position
       let hit = false
-      for (const b of this._buildingPositions) {
+      for (const b of this._buildingsNear(p.x, p.z)) {
         const ox = b.hw + R - Math.abs(p.x - b.x)
         const oz = b.hd + R - Math.abs(p.z - b.z)
         if (ox <= 0 || oz <= 0 || p.y - b.y > TOP) continue
@@ -711,14 +729,17 @@ export class GameEngine {
     const groundY = sampleHeight(wx, wz)
     const meshes = []
 
-    const mat = (hex) => new THREE.MeshLambertMaterial({ color: hex })
-    const box = (w, h, d) => new THREE.BoxGeometry(w, h, d)
-    const cone4 = (r, h) => { const g = new THREE.ConeGeometry(r * Math.SQRT2, h, 4); g.rotateY(Math.PI / 4); return g }
-    const cyl = (r, h, seg = 8) => new THREE.CylinderGeometry(r, r, h, seg)
+    // Materials and geometries are shared by every building that uses the same colour or shape
+    // (P4: there used to be one of each per part, thousands in all). See _sharedPart.
+    const mat = (hex) => this._sharedPart(`m${hex}`, () => new THREE.MeshLambertMaterial({ color: hex }))
+    const box = (w, h, d) => this._sharedPart(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d))
+    const cone4 = (r, h) => this._sharedPart(`c${r},${h}`, () => { const g = new THREE.ConeGeometry(r * Math.SQRT2, h, 4); g.rotateY(Math.PI / 4); return g })
+    const cyl = (r, h, seg = 8) => this._sharedPart(`y${r},${h},${seg}`, () => new THREE.CylinderGeometry(r, r, h, seg))
 
-    const place = (geo, mat, x, y, z, ry = 0) => {
+    const place = (geo, mat, x, y, z, ry = 0, scale = null) => {
       const m = new THREE.Mesh(geo, mat)
       m.position.set(wx + x, groundY + y, wz + z)
+      if (scale) m.scale.set(...scale)
       if (ry) m.rotation.y = ry
       m.castShadow = true
       m.receiveShadow = true
@@ -734,7 +755,7 @@ export class GameEngine {
     }
     if (groundY - lowest > 0.05) {
       const h = groundY - lowest + 0.3  // reaches a little below the ground
-      place(box(hw * 2, h, hd * 2), mat(0x5a5a55), 0, -h / 2 + 0.05, 0)
+      place(box(1, 1, 1), mat(0x5a5a55), 0, -h / 2 + 0.05, 0, 0, [hw * 2, h, hd * 2]) // a shared unit box, scaled
     }
 
     switch (type) {
@@ -816,14 +837,42 @@ export class GameEngine {
     return meshes
   }
 
+  // One material or geometry per key, shared by all buildings (P4)
+  _sharedPart(key, make) {
+    this._buildingParts ??= new Map()
+    let part = this._buildingParts.get(key)
+    if (!part) { part = make(); this._buildingParts.set(key, part) }
+    return part
+  }
+
+  _disposeSettlements() {
+    for (const g of this._settlementGroups ?? []) this.scene.remove(g)
+    for (const part of this._buildingParts?.values() ?? []) part.dispose()
+    this._buildingParts?.clear()
+  }
+
+  // Settlements past the fog are hidden, so they cost no draw calls or shadow work (P4).
+  // FogExp2 0.0036 leaves under 0.2% of a colour at 700 m. Checked 4 times a second.
+  _cullSettlements() {
+    const now = performance.now()
+    if (!this._settlementGroups || now - (this._lastCull ?? 0) < 250) return
+    this._lastCull = now
+    const { x, z } = this.camera.position
+    for (let i = 0; i < this._settlementGroups.length; i++) {
+      const s = this._settlementData[i]
+      this._settlementGroups[i].visible = Math.hypot(s.x - x, s.z - z) < SETTLEMENT_VIEW_DIST
+    }
+  }
+
+  // Buildings near a point, from a grid of BUILDING_CELL squares (P11): each building is listed
+  // in every cell its footprint (plus the player's half-width) touches
+  _buildingsNear(x, z) {
+    return this._buildingGrid?.get(`${Math.floor(x / BUILDING_CELL)},${Math.floor(z / BUILDING_CELL)}`) ?? NO_BUILDINGS
+  }
+
   setSettlements(settlements) {
     // Clear previous
-    if (this._settlementGroups) {
-      for (const g of this._settlementGroups) {
-        this.scene.remove(g)
-        g.children.forEach(c => { c.geometry?.dispose(); c.material?.dispose() })
-      }
-    }
+    this._disposeSettlements()
 
     this._settlementGroups = []
     this._settlementData = []
@@ -855,6 +904,19 @@ export class GameEngine {
       this._settlementGroups.push(group)
       this._settlementData.push({ settlementId: s.id, allyId: s.allyId, x: s.x, z: s.z })
     }
+
+    this._buildingGrid = new Map()
+    const R = 0.4 // the player's half-width, as in the collision check
+    for (const b of this._buildingPositions) {
+      for (let gx = Math.floor((b.x - b.hw - R) / BUILDING_CELL); gx <= Math.floor((b.x + b.hw + R) / BUILDING_CELL); gx++) {
+        for (let gz = Math.floor((b.z - b.hd - R) / BUILDING_CELL); gz <= Math.floor((b.z + b.hd + R) / BUILDING_CELL); gz++) {
+          const k = `${gx},${gz}`
+          if (!this._buildingGrid.has(k)) this._buildingGrid.set(k, [])
+          this._buildingGrid.get(k).push(b)
+        }
+      }
+    }
+    this._lastCull = 0
 
   }
 
@@ -1377,12 +1439,7 @@ export class GameEngine {
     }
     this._chunks.clear()
 
-    if (this._settlementGroups) {
-      for (const g of this._settlementGroups) {
-        this.scene.remove(g)
-        g.children.forEach(c => { c.geometry?.dispose(); c.material?.dispose() })
-      }
-    }
+    this._disposeSettlements()
 
     if (this._treeMeshes) {
       for (const m of this._treeMeshes) { this.scene.remove(m); m.geometry.dispose() }

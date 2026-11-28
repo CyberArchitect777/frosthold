@@ -1,60 +1,73 @@
 import { useState, useEffect, useRef } from 'react'
 
+const clamp = v => Math.max(-1, Math.min(1, v))
+
 /**
- * Returns normalized tilt values for ski steering.
- * gamma: left/right tilt (-1 to 1, negative = left)
- * beta:  forward/back tilt (-1 to 1)
+ * Tilt steering from the phone's motion sensor.
+ * onTilt(gamma, beta) gets each reading, normalised to -1..1 (gamma: left/right, negative = left;
+ * beta: forward/back). Readings go straight to the callback and never into React state, so tilting
+ * doesn't re-render App 60 times a second (P12).
+ * Returns { active, needsPermission, requestPermission, recalibrate }:
+ *  - active: a real reading has arrived (desktops report none, so they show no tilt controls)
+ *  - needsPermission: a touch device with the permission call and no reading yet, i.e. iOS 13+,
+ *    where permission can only be asked from a tap (I48); call requestPermission() from the tap.
+ *    Listening starts at once everywhere, so Android (no permission needed) just works. Desktop
+ *    Chrome also has the permission call now, but no touch, so it gets no tilt controls.
  */
-export function useGyroscope() {
-  const [tilt, setTilt] = useState({ gamma: 0, beta: 0, supported: false, permitted: false })
+export function useGyroscope(onTilt) {
+  const [status, setStatus] = useState({ active: false, needsPermission: false })
   const baseRef = useRef(null)
+  const onTiltRef = useRef(onTilt)
+  onTiltRef.current = onTilt
+  const handlerRef = useRef(null)
+  const activeRef = useRef(false)
+
+  function listen() {
+    if (handlerRef.current) return
+    handlerRef.current = e => {
+      if (e.gamma === null) return
+      // The first reading is the "level" position
+      if (baseRef.current === null) baseRef.current = { gamma: e.gamma, beta: e.beta }
+      onTiltRef.current?.(
+        clamp((e.gamma - baseRef.current.gamma) / 45),
+        clamp((e.beta - baseRef.current.beta) / 45),
+      )
+      if (!activeRef.current) {
+        activeRef.current = true
+        setStatus({ active: true, needsPermission: false })
+      }
+    }
+    window.addEventListener('deviceorientation', handlerRef.current)
+  }
 
   useEffect(() => {
     if (typeof DeviceOrientationEvent === 'undefined') return
-
-    async function requestPermission() {
-      // iOS 13+ requires explicit permission
-      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-        try {
-          const permission = await DeviceOrientationEvent.requestPermission()
-          if (permission !== 'granted') return
-        } catch {
-          return
-        }
-      }
-
-      function handleOrientation(e) {
-        if (e.gamma === null) return
-
-        // Set baseline on first reading
-        if (baseRef.current === null) {
-          baseRef.current = { gamma: e.gamma, beta: e.beta }
-        }
-
-        const gamma = e.gamma - baseRef.current.gamma  // left/right: -90 to 90
-        const beta  = e.beta  - baseRef.current.beta   // forward/back
-
-        setTilt({
-          gamma: Math.max(-1, Math.min(1, gamma / 45)),   // normalize to -1..1
-          beta:  Math.max(-1, Math.min(1, beta  / 45)),
-          supported: true,
-          permitted: true,
-        })
-      }
-
-      window.addEventListener('deviceorientation', handleOrientation)
-      setTilt(t => ({ ...t, supported: true, permitted: true }))
-
-      return () => window.removeEventListener('deviceorientation', handleOrientation)
+    listen()
+    const touch = navigator.maxTouchPoints > 0 // iPhones and iPads report 5; desktop Chrome 0
+    if (touch && typeof DeviceOrientationEvent.requestPermission === 'function' && !activeRef.current) {
+      setStatus({ active: false, needsPermission: true })
     }
-
-    const cleanup = requestPermission()
-    return () => { cleanup?.then(fn => fn?.()) }
+    return () => {
+      if (handlerRef.current) window.removeEventListener('deviceorientation', handlerRef.current)
+      handlerRef.current = null
+    }
   }, [])
+
+  // Must run inside a tap handler: iOS refuses (or never shows the prompt) otherwise
+  async function requestPermission() {
+    try {
+      if (await DeviceOrientationEvent.requestPermission() !== 'granted') return false
+    } catch {
+      return false
+    }
+    setStatus(s => ({ ...s, needsPermission: false }))
+    listen()
+    return true
+  }
 
   function recalibrate() {
     baseRef.current = null
   }
 
-  return { ...tilt, recalibrate }
+  return { ...status, requestPermission, recalibrate }
 }
