@@ -26,7 +26,7 @@ export function Guide({ onBack }) {
         <Section title="HOW TIME WORKS">
           <p>Each character operates independently, with their own watch and available time.</p>
           <p>In the 3D view, time passes at a rate of one game minute per real second. Each character has two game hours (two real minutes) available during each period. Once their time has expired, they cannot act again until the watches are synchronised.</p>
-          <p>Select <b>SYNC WATCHES</b> from the Team screen to advance to the next period. This allows the enemy to make their moves, provides some recovery for your team at their current locations and generates a <b>situation report</b> summarising recent developments.</p>
+          <p>Select <b>SYNC WATCHES</b> from the Team screen to advance to the next period. This allows the enemy to make their moves and generates a <b>situation report</b> summarising recent developments. It does not heal anyone; see <b>Health and recovery</b>.</p>
           <p>You can then review the situation and plan your next moves.</p>
         </Section>
 

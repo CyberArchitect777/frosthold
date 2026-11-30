@@ -865,7 +865,7 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
             SYNC WATCHES
           </span>
           <span style={{ fontSize: 9, color: syncUrgent ? 'rgba(220,100,100,0.8)' : '#5577aa', letterSpacing: 1 }}>
-            {anyFrozen ? 'ONE OR MORE CHARACTERS FROZEN' : anyApproach ? 'SYNC DUE SOON' : 'SITUATION REPORT & REST'}
+            {anyFrozen ? 'ONE OR MORE CHARACTERS FROZEN' : anyApproach ? 'SYNC DUE SOON' : 'NEXT PERIOD & SITUATION REPORT'}
           </span>
         </div>
         <span style={{
