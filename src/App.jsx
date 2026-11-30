@@ -348,6 +348,12 @@ export default function App() {
     return !!activeAllyId && (player.personalTime ?? 720) < reportTime
   }
 
+  // The full-screen sync report is up until CONTINUE is pressed
+  function reportOpen() {
+    const r = useGameStore.getState().situationReport
+    return !!r && !r.seen
+  }
+
   // Picking a character on the Team screen switches to them and opens their profile.
   // If the switch is refused (in combat) the profile opens view-only.
   function handleSelectCharacter(id) {
@@ -427,7 +433,7 @@ export default function App() {
         e.preventDefault()
         if (snipeStateRef.current) handleExitSnipe() // as Esc and E do (I41)
         else if (uiMode === 'action') leaveAction()
-        else if (uiMode === 'hub' && canEnterAction()) setUiMode('action') // not from the map (I2)
+        else if (uiMode === 'hub' && canEnterAction() && !reportOpen()) setUiMode('action') // not from the map (I2), nor past the report
       }
       if (e.code === 'Escape' && uiMode === 'action') {
         if (snipeStateRef.current) handleExitSnipe()
@@ -730,16 +736,27 @@ function SituationReport({ report: r, onClose }) {
     </div>
   )
   const e = r.enemy, f = r.friendly
+  const okRef = useRef(null)
+  useEffect(() => { okRef.current?.focus() }, [])
   return (
-    <div style={{
-      width: 'min(380px, 94vw)', padding: '10px 14px', marginBottom: 14,
-      background: 'rgba(14,30,56,0.97)', border: '1px solid rgba(168,216,234,0.45)',
-      borderRadius: 6, fontSize: 10, letterSpacing: 1, lineHeight: 1.7,
+    <div role="dialog" aria-modal="true" aria-label="Situation report" style={{
+      position: 'fixed', inset: 0, zIndex: 250, // over the Team screen (200), under Guide/Options/Pause
+      background: 'linear-gradient(to bottom, #080f1c, #0d1f3a)',
+      display: 'flex', flexDirection: 'column', alignItems: 'center',
+      fontFamily: 'Courier New, monospace', color: '#a8d8ea',
+      overflowY: 'auto', padding: '24px 16px 32px',
     }}>
-      <div style={{ fontSize: 11, letterSpacing: 3, fontWeight: 'bold', marginBottom: 6 }}>
-        SITUATION REPORT · DAY {r.day} · {fmtTime(r.time)}
+      <div style={{ fontSize: 10, letterSpacing: 6, color: '#446688', marginBottom: 4 }}>WATCHES SYNCHRONISED</div>
+      <div style={{ fontSize: 'clamp(18px, 4vw, 26px)', letterSpacing: 4, marginBottom: 4 }}>SITUATION REPORT</div>
+      <div style={{ fontSize: 10, color: '#5577aa', letterSpacing: 2, marginBottom: 18 }}>
+        DAY {r.day} · {fmtTime(r.time)}
       </div>
-      <div style={{ fontSize: 9, letterSpacing: 3, color: '#e74c3c', marginTop: 4 }}>ENEMY</div>
+      <div style={{
+        width: 'min(420px, 100%)', padding: '12px 16px',
+        background: 'rgba(14,30,56,0.9)', border: '1px solid rgba(168,216,234,0.35)',
+        borderRadius: 6, fontSize: 12, letterSpacing: 1, lineHeight: 1.8,
+      }}>
+      <div style={{ fontSize: 10, letterSpacing: 3, color: '#e74c3c', marginTop: 2 }}>ENEMY</div>
       <Row label="Morale" value={`${e.morale}%`} note={e.moraleChange ? signed(e.moraleChange) : null}
         warn={e.moraleChange > 0} good={e.moraleChange < 0} />
       <Row label="Vehicles" value={e.vehicles} note={e.vehicleChange ? signed(e.vehicleChange) : null} />
@@ -747,7 +764,7 @@ function SituationReport({ report: r, onClose }) {
       <Row label="Settlements taken this sync" value={e.captured} warn={e.captured > 0} />
       {e.officersCaptured > 0 && <Row label="Officers captured" value={e.officersCaptured} warn />}
       <Row label="Heat mines held" value={`${e.minesHeld} / ${e.totalMines}`} note={e.minesLost ? `+${e.minesLost}` : null} warn={e.minesLost > 0} />
-      <div style={{ fontSize: 9, letterSpacing: 3, color: '#3498db', marginTop: 8 }}>RESISTANCE</div>
+      <div style={{ fontSize: 10, letterSpacing: 3, color: '#3498db', marginTop: 10 }}>RESISTANCE</div>
       <Row label="Settlements held" value={`${f.settlementsHeld} / ${f.totalSettlements}`} />
       <Row label="Enemy vehicles destroyed" value={f.kills} good={f.kills > 0} />
       <Row label="Sabotage" value={f.sabotages} good={f.sabotages > 0} />
@@ -756,11 +773,13 @@ function SituationReport({ report: r, onClose }) {
         note={[f.teamWounded && `${f.teamWounded} badly hurt`, f.teamCaptured && `${f.teamCaptured} captured`, f.teamKilled && `${f.teamKilled} killed`].filter(Boolean).join(', ') || null} />
       <Row label="Expected collapse" value={`day ${f.collapseDay}`}
         note={f.collapseChange ? `${signed(f.collapseChange)} days` : null} good={f.collapseChange < 0} warn={f.collapseChange > 0} />
-      <button onClick={onClose} style={{
-        marginTop: 8, background: 'transparent', border: '1px solid rgba(168,216,234,0.4)',
-        borderRadius: 4, color: '#a8d8ea', cursor: 'pointer', padding: '3px 12px',
-        fontSize: 9, fontFamily: 'Courier New, monospace', letterSpacing: 2,
-      }}>OK</button>
+      </div>
+      <button ref={okRef} onClick={onClose} style={{
+        marginTop: 20, width: 'min(420px, 100%)', padding: '12px 16px',
+        background: 'rgba(14,30,56,0.9)', border: '1px solid rgba(168,216,234,0.5)',
+        borderRadius: 6, color: '#a8d8ea', cursor: 'pointer',
+        fontSize: 12, fontWeight: 'bold', fontFamily: 'Courier New, monospace', letterSpacing: 3,
+      }}>CONTINUE</button>
     </div>
   )
 }
