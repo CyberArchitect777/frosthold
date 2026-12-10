@@ -5,10 +5,11 @@ import { initTerrain, sampleHeight } from './terrain.js'
 
 // Three.js FOV is vertical, so a fixed value gets wider sideways as the screen gets wider: 85 on a
 // landscape phone (about 2.2:1) gave about 126 degrees across, which looks like a fish-eye lens.
-// Keep the view about 90 degrees across instead, and never more than 85 degrees top to bottom.
-const H_FOV = 90, MAX_V_FOV = 85
-function fovFor(aspect) {
-  const v = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(H_FOV / 2)) / aspect)
+// So the view is set by how many degrees it shows ACROSS (the player's field-of-view option, see
+// store/settingsStore.js), and never more than 85 degrees top to bottom.
+const DEFAULT_H_FOV = 110, MAX_V_FOV = 85
+function fovFor(aspect, hFov = DEFAULT_H_FOV) {
+  const v = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(hFov / 2)) / aspect)
   return Math.min(MAX_V_FOV, THREE.MathUtils.radToDeg(v))
 }
 
@@ -129,7 +130,8 @@ export class GameEngine {
 
     // Camera
     const aspect = (canvas.clientWidth || window.innerWidth) / (canvas.clientHeight || window.innerHeight)
-    this.camera = new THREE.PerspectiveCamera(fovFor(aspect), aspect, 0.1, 3000)
+    this.hFov = DEFAULT_H_FOV   // degrees across; App sets it from the Options screen (setViewWidth)
+    this.camera = new THREE.PerspectiveCamera(fovFor(aspect, this.hFov), aspect, 0.1, 3000)
     this.camera.position.set(this.startPosition.x, 2, this.startPosition.z)
 
     // Lighting
@@ -362,9 +364,16 @@ export class GameEngine {
     const w = canvas.clientWidth || window.innerWidth
     const h = canvas.clientHeight || window.innerHeight
     camera.aspect = w / h
-    camera.fov = fovFor(camera.aspect)
+    camera.fov = fovFor(camera.aspect, this.hFov)
     camera.updateProjectionMatrix()
     renderer.setSize(w, h, false)
+  }
+
+  // Field of view in degrees across (Options screen). Takes effect on the next frame drawn.
+  setViewWidth(deg) {
+    this.hFov = deg
+    this.camera.fov = fovFor(this.camera.aspect, deg)
+    this.camera.updateProjectionMatrix()
   }
 
   setGyroInput(gamma, beta) { this.player.setGyroInput(gamma, beta) }

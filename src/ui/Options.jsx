@@ -1,11 +1,13 @@
 import React, { useState } from 'react'
-import { useSettings } from '../store/settingsStore.js'
+import { useSettings, FOV_MIN, FOV_MAX, FOV_DEFAULT } from '../store/settingsStore.js'
 
 // Options page, opened from the title screen and the Team screen.
 // audio: the game's AudioManager, used by the test buttons.
 export function Options({ audio, onBack }) {
   const soundStyle    = useSettings(s => s.soundStyle)
   const setSoundStyle = useSettings(s => s.setSoundStyle)
+  const fov           = useSettings(s => s.fov)
+  const setFov        = useSettings(s => s.setFov)
   const [testMsg, setTestMsg] = useState(null)
 
   async function test(kind) {
@@ -54,6 +56,29 @@ export function Options({ audio, onBack }) {
           {testMsg && <div style={{ marginTop: 8, fontSize: 11, color: '#ee8080' }}>{testMsg}</div>}
         </div>
 
+        <div style={SECTION}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
+            <span style={{ fontSize: 10, letterSpacing: 3, color: '#7aaccc', fontWeight: 'bold' }}>FIELD OF VIEW</span>
+            <span style={{ fontSize: 14, color: '#fff', fontWeight: 'bold' }}>{fov}°</span>
+          </div>
+          <input type="range" aria-label="Field of view" min={FOV_MIN} max={FOV_MAX} step={5} value={fov}
+            onChange={e => setFov(Number(e.target.value))}
+            style={{ width: '100%', accentColor: '#a8d8ea', cursor: 'pointer' }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#5577aa', letterSpacing: 1 }}>
+            <span>NARROW</span><span>WIDE</span>
+          </div>
+          <div style={{ fontSize: 11, marginTop: 8 }}>
+            How much of the 3D view you see from side to side. Wider shows more but stretches the edges; narrower looks closer and flattens the hills.
+          </div>
+          {fov !== FOV_DEFAULT && (
+            <button onClick={() => setFov(FOV_DEFAULT)} style={{
+              marginTop: 8, background: 'transparent', border: '1px solid rgba(168,216,234,0.4)',
+              borderRadius: 4, color: '#a8d8ea', cursor: 'pointer', padding: '6px 10px',
+              fontSize: 10, fontFamily: 'Courier New, monospace', letterSpacing: 2,
+            }}>RESET TO {FOV_DEFAULT}°</button>
+          )}
+        </div>
+
         <button onClick={onBack} style={{
           display: 'block', margin: '24px auto 0', width: 220,
           background: 'rgba(14,30,56,0.8)', border: '2px solid rgba(168,216,234,0.5)',
@@ -63,6 +88,12 @@ export function Options({ audio, onBack }) {
       </div>
     </div>
   )
+}
+
+const SECTION = {
+  background: 'rgba(14,30,56,0.85)', border: '1px solid rgba(168,216,234,0.25)',
+  borderRadius: 6, padding: '12px 14px', marginBottom: 12,
+  fontSize: 12, lineHeight: 1.6, color: '#c8dde8',
 }
 
 function Choice({ selected, onClick, title, text }) {

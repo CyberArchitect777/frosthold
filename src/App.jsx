@@ -83,6 +83,8 @@ function Game({ needsRotate }) {
   const [gyroEnabled, setGyroEnabled] = useState(true)
   const [terrainDebug, setTerrainDebug] = useState(null)
   const [engineKey, setEngineKey] = useState(0)  // bumped to rebuild the engine on a fresh canvas
+  const fov = useSettings(s => s.fov)               // field of view (Options screen), applied live
+  useEffect(() => { engineRef.current?.setViewWidth(fov) }, [fov])
   const [showDebug, setShowDebug] = useState(false)
   const showDebugRef = useRef(false)  // read by the per-frame engine bridge
   const [enemyBearing, setEnemyBearing] = useState(null)
@@ -162,6 +164,7 @@ function Game({ needsRotate }) {
     const { player } = useGameStore.getState()
     const engine = new GameEngine(canvas, worldSeed, tier, { x: player.position.x, z: player.position.z }, audioRef.current)
     engineRef.current = engine
+    engine.setViewWidth(useSettings.getState().fov)
 
     // Combat event handler
     engine.onCombatEvent = ({ type, vehicleId, damage, mode, destroyed }) => {
@@ -952,7 +955,7 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
         <span style={{ fontSize: 20 }}>⚙</span>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
           <span style={{ fontSize: 12, letterSpacing: 3, fontWeight: 'bold' }}>OPTIONS</span>
-          <span style={{ fontSize: 9, color: '#5577aa', letterSpacing: 1 }}>Sound effects</span>
+          <span style={{ fontSize: 9, color: '#5577aa', letterSpacing: 1 }}>Sound effects, field of view</span>
         </div>
       </button>
 

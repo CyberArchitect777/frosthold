@@ -11,6 +11,14 @@ let _islandCacheSeed = null
 let _islandCacheW = 0
 let _islandCacheH = 0
 
+// The island is square: draw it as the largest square that fits the canvas, centred, so it keeps its
+// true shape on any screen (it used to be stretched to fill the canvas: tall on an upright phone,
+// wide in landscape). Returns the square's side and its top-left corner.
+function mapSquare(w, h) {
+  const size = Math.min(w, h)
+  return { size, ox: (w - size) / 2, oy: (h - size) / 2 }
+}
+
 export function StrategyMap({ onBack }) {
   const canvasRef = useRef(null)
   const player = useGameStore(s => s.player)
@@ -50,8 +58,9 @@ export function StrategyMap({ onBack }) {
   const worldToCanvas = useCallback((wx, wz, canvas) => {
     const w = canvas.width
     const h = canvas.height
-    const cx0 = ((wx + ISLAND_HALF) / (ISLAND_HALF * 2)) * w
-    const cy0 = ((wz + ISLAND_HALF) / (ISLAND_HALF * 2)) * h
+    const { size, ox, oy } = mapSquare(w, h)
+    const cx0 = ox + ((wx + ISLAND_HALF) / (ISLAND_HALF * 2)) * size
+    const cy0 = oy + ((wz + ISLAND_HALF) / (ISLAND_HALF * 2)) * size
     const cx = (cx0 - w / 2) * zoomRef.current + w / 2 + panRef.current.x
     const cy = (cy0 - h / 2) * zoomRef.current + h / 2 + panRef.current.y
     return { cx, cy }
@@ -90,11 +99,12 @@ export function StrategyMap({ onBack }) {
         ic.fillRect(0, 0, w, h)
         const STEP = 5               // px per sample — ~5 world-km resolution
         ic.fillStyle = '#1a2e1a'     // land
-        for (let py = 0; py < h; py += STEP) {
-          for (let px = 0; px < w; px += STEP) {
-            const wx = (px / w) * (ISLAND_HALF * 2) - ISLAND_HALF
-            const wz = (py / h) * (ISLAND_HALF * 2) - ISLAND_HALF
-            if (sampleHeight(wx, wz) > 0) ic.fillRect(px, py, STEP + 1, STEP + 1)
+        const { size, ox, oy } = mapSquare(w, h)
+        for (let py = 0; py < size; py += STEP) {
+          for (let px = 0; px < size; px += STEP) {
+            const wx = (px / size) * (ISLAND_HALF * 2) - ISLAND_HALF
+            const wz = (py / size) * (ISLAND_HALF * 2) - ISLAND_HALF
+            if (sampleHeight(wx, wz) > 0) ic.fillRect(ox + px, oy + py, STEP + 1, STEP + 1)
           }
         }
         _islandCache = island
@@ -329,10 +339,11 @@ export function StrategyMap({ onBack }) {
     const cy0 = (tapY - pan.y - h / 2) / zoom + h / 2
 
     // Convert base canvas coords to world coords
-    const wx = (cx0 / w) * (ISLAND_HALF * 2) - ISLAND_HALF
-    const wz = (cy0 / h) * (ISLAND_HALF * 2) - ISLAND_HALF
+    const { size, ox, oy } = mapSquare(w, h)
+    const wx = ((cx0 - ox) / size) * (ISLAND_HALF * 2) - ISLAND_HALF
+    const wz = ((cy0 - oy) / size) * (ISLAND_HALF * 2) - ISLAND_HALF
 
-    const TAP_RADIUS = (ISLAND_HALF * 2 / w) * 28 / zoom // 28 canvas px in world units
+    const TAP_RADIUS = (ISLAND_HALF * 2 / size) * 28 / zoom // 28 canvas px in world units
 
     // Collect all candidates within tap radius, sorted by distance
     const candidates = []
