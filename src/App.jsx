@@ -14,6 +14,7 @@ import { Guide } from './ui/Guide.jsx'
 import { Options } from './ui/Options.jsx'
 import { useSettings } from './store/settingsStore.js'
 import { SnowcatIcon } from './ui/SnowcatIcon.jsx'
+import { safeLeft, safeRight, safeTop, safeBottom } from './ui/safeArea.js'
 
 // The whole game is landscape (owner, 2026-12-10). A phone or tablet held upright gets a
 // full-screen prompt to turn it; desktops (fine pointer) are never blocked, whatever the window shape.
@@ -653,7 +654,7 @@ function Game({ needsRotate }) {
         <button
           onClick={() => setShowDebug(v => !v)}
           style={{
-            position: 'fixed', top: 130, left: 12,
+            position: 'fixed', top: safeTop(130), left: safeLeft(12),
             background: showDebug ? 'rgba(20,50,20,0.9)' : 'rgba(10,22,40,0.8)',
             border: `1px solid ${showDebug ? 'rgba(100,220,100,0.5)' : 'rgba(168,216,234,0.4)'}`,
             color: showDebug ? '#80ee80' : '#a8d8ea',
@@ -678,7 +679,7 @@ function Game({ needsRotate }) {
             if (next) gyro.recalibrate()
           }}
           style={{
-            position: 'fixed', top: 52, right: 12,
+            position: 'fixed', top: safeTop(52), right: safeRight(12),
             background: gyro.active && gyroEnabled ? 'rgba(20,50,20,0.9)' : 'rgba(10,22,40,0.8)',
             border: `1px solid ${gyro.active && gyroEnabled ? 'rgba(100,220,100,0.5)' : 'rgba(168,216,234,0.4)'}`,
             color: gyro.active && gyroEnabled ? '#80ee80' : '#a8d8ea',
@@ -695,7 +696,7 @@ function Game({ needsRotate }) {
         <button
           onClick={() => gyro.recalibrate()}
           style={{
-            position: 'fixed', top: 52, right: 100,
+            position: 'fixed', top: safeTop(52), right: safeRight(100),
             background: 'rgba(10,22,40,0.8)',
             border: '1px solid rgba(168,216,234,0.4)',
             color: '#a8d8ea',
@@ -712,7 +713,7 @@ function Game({ needsRotate }) {
         <button
           onClick={() => snipeState ? handleExitSnipe() : leaveAction()}
           style={{
-            position: 'fixed', top: 12, right: 12,
+            position: 'fixed', top: safeTop(12), right: safeRight(12),
             background: nearSettlement ? 'rgba(40,80,40,0.9)' : 'rgba(10,22,40,0.8)',
             border: `1px solid ${nearSettlement ? 'rgba(100,220,100,0.6)' : 'rgba(168,216,234,0.4)'}`,
             color: nearSettlement ? '#80ee80' : '#a8d8ea',
@@ -1087,14 +1088,14 @@ function MobileSpeedControls({ engineRef, inCombat, activeWeapon, travelMode }) 
         // Right side: ◀ turn left / ▶ turn right
         // Always flies at top speed
         <>
-          <div style={{ ...btnBase, left: 20, bottom: 160 }}
+          <div style={{ ...btnBase, left: safeLeft(20), bottom: safeBottom(160) }}
             {...makeHandlers((v) => engineRef.current?.setTouchForward(v))}>▲</div>
-          <div style={{ ...btnBase, left: 20, bottom: 88 }}
+          <div style={{ ...btnBase, left: safeLeft(20), bottom: safeBottom(88) }}
             {...makeHandlers((v) => engineRef.current?.setTouchBrake(v))}>▼</div>
 
-          <div style={{ ...btnBase, right: 20, bottom: 160 }}
+          <div style={{ ...btnBase, right: safeRight(20), bottom: safeBottom(160) }}
             {...makeHandlers((v) => engineRef.current?.setTouchLeft(v))}>◀</div>
-          <div style={{ ...btnBase, right: 20, bottom: 88 }}
+          <div style={{ ...btnBase, right: safeRight(20), bottom: safeBottom(88) }}
             {...makeHandlers((v) => engineRef.current?.setTouchRight(v))}>▶</div>
         </>
       ) : (
@@ -1102,14 +1103,14 @@ function MobileSpeedControls({ engineRef, inCombat, activeWeapon, travelMode }) 
         // Left side: ▲ forward / ▼ brake
         // Right side: ◀ left / ▶ right
         <>
-          <div style={{ ...btnBase, left: 20, bottom: 160 }}
+          <div style={{ ...btnBase, left: safeLeft(20), bottom: safeBottom(160) }}
             {...makeHandlers((v) => engineRef.current?.setTouchForward(v))}>▲</div>
-          <div style={{ ...btnBase, left: 20, bottom: 88 }}
+          <div style={{ ...btnBase, left: safeLeft(20), bottom: safeBottom(88) }}
             {...makeHandlers((v) => engineRef.current?.setTouchBrake(v))}>▼</div>
 
-          <div style={{ ...btnBase, right: 20, bottom: 160 }}
+          <div style={{ ...btnBase, right: safeRight(20), bottom: safeBottom(160) }}
             {...makeHandlers((v) => engineRef.current?.setTouchLeft(v))}>◀</div>
-          <div style={{ ...btnBase, right: 20, bottom: 88 }}
+          <div style={{ ...btnBase, right: safeRight(20), bottom: safeBottom(88) }}
             {...makeHandlers((v) => engineRef.current?.setTouchRight(v))}>▶</div>
         </>
       )}
@@ -1120,7 +1121,7 @@ function MobileSpeedControls({ engineRef, inCombat, activeWeapon, travelMode }) 
           <div
             style={{
               ...btnBase,
-              bottom: 88, left: '50%', marginLeft: -36,
+              bottom: safeBottom(88), left: '50%', marginLeft: -36,
               border: '2px solid rgba(255,80,80,0.7)',
               background: 'rgba(120,10,10,0.8)',
               color: '#ff8080',
@@ -1133,7 +1134,7 @@ function MobileSpeedControls({ engineRef, inCombat, activeWeapon, travelMode }) 
           <div
             style={{
               ...btnBase,
-              bottom: 88, left: '50%', marginLeft: 44,
+              bottom: safeBottom(88), left: '50%', marginLeft: 44,
               width: 48, height: 48,
               fontSize: 14,
               border: '2px solid rgba(255,200,80,0.6)',
@@ -1340,7 +1341,7 @@ function GunSight({ snipeState, snipeFlash, activeWeapon, onFire, onExit, onSwit
 
       {/* Weapon + hint — bottom left */}
       <div style={{
-        position: 'absolute', bottom: 20, left: 18,
+        position: 'absolute', bottom: safeBottom(20), left: safeLeft(18),
         fontFamily: 'Courier New, monospace', color: '#a8d8ea',
         fontSize: 9, letterSpacing: 2, lineHeight: 1.8, pointerEvents: 'none',
       }}>
@@ -1358,7 +1359,7 @@ function GunSight({ snipeState, snipeFlash, activeWeapon, onFire, onExit, onSwit
             style={{
               position: 'absolute',
               bottom: Math.max(40, cy - r - 80),
-              right: 28,
+              right: safeRight(28),
               width: 70, height: 70, borderRadius: '50%',
               border: '2px solid rgba(255,80,80,0.7)',
               background: 'rgba(120,10,10,0.85)',
@@ -1377,7 +1378,7 @@ function GunSight({ snipeState, snipeFlash, activeWeapon, onFire, onExit, onSwit
             style={{
               position: 'absolute',
               bottom: Math.max(122, cy - r + 4),
-              right: 34,
+              right: safeRight(34),
               width: 50, height: 50, borderRadius: '50%',
               border: '2px solid rgba(255,200,80,0.6)',
               background: 'rgba(60,40,10,0.85)',

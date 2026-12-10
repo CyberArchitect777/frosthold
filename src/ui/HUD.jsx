@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState } from 'react'
 import { useGameStore, charPosition } from '../store/gameStore.js'
 import { TRAVEL_MODES } from '../game/travel.js'
+import { safeLeft, safeRight, safeTop, safeBottom, HUD_BAR_HEIGHT } from './safeArea.js'
 
 function fmtTime(mins) {
   const h = Math.floor(mins / 60) % 24
@@ -39,10 +40,12 @@ export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing }) {
     <div
       style={{
         position: 'fixed', bottom: 0, left: 0, right: 0,
-        height: '18vh', maxHeight: 130,
+        // A slim bar: its height plus the home-bar inset; the sides stay clear of rounded corners
+        height: HUD_BAR_HEIGHT, paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        paddingLeft: safeLeft(14), paddingRight: safeRight(14),
+        boxSizing: 'content-box',
         background: 'linear-gradient(to top, rgba(10,22,40,0.95), rgba(10,22,40,0.6))',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '0 16px',
+        display: 'flex', alignItems: 'center', gap: 18,
         borderTop: '1px solid rgba(168,216,234,0.3)',
         fontFamily: 'Courier New, monospace',
         color: '#a8d8ea',
@@ -51,30 +54,32 @@ export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing }) {
         zIndex: 100,
       }}
     >
-      {/* Compass + Speed */}
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 60 }}>
+      {/* Compass, with direction and speed beside it */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <div style={{
-          width: 48, height: 48,
+          width: 40, height: 40, flex: '0 0 auto',
           border: '2px solid rgba(168,216,234,0.5)',
           borderRadius: '50%',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 14, fontWeight: 'bold', color: '#a8d8ea',
-          position: 'relative',
+          fontWeight: 'bold', color: '#a8d8ea',
+          position: 'relative', boxSizing: 'border-box',
         }}>
           <span style={{
-            position: 'absolute', top: 4, fontSize: 10, color: '#e74c3c',
+            position: 'absolute', top: 1, fontSize: 9, color: '#e74c3c',
           }}>N</span>
           <span style={{
             transform: `rotate(${compassAngle * (180 / Math.PI)}deg)`,
-            display: 'block', fontSize: 16,
+            display: 'block', fontSize: 14,
           }}>↑</span>
         </div>
-        <span style={{ marginTop: 2, fontSize: 11 }}>{compassDir}</span>
-        <span style={{ fontSize: 11 }}>{speedKmh} km/h</span>
+        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3, minWidth: 58 }}>
+          <span style={{ fontSize: 12, fontWeight: 'bold' }}>{compassDir}</span>
+          <span style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{speedKmh} km/h</span>
+        </div>
       </div>
 
-      {/* Status bars */}
-      <div style={{ flex: 1, margin: '0 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {/* Status bars: a fixed width, not the whole bar */}
+      <div style={{ flex: '0 1 220px', minWidth: 120, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <StatBar label="HP" value={health} color={healthColor} format={v => `${Math.round(v)}`} />
         {(player.travelMode === 'snowcat' || player.travelMode === 'paramotor') && (
           <StatBar label="FUEL" value={player.fuel} color="#f39c12" format={v => `${Math.max(0, Math.round(v))}%`} />
@@ -82,34 +87,38 @@ export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing }) {
       </div>
 
       {/* Travel mode */}
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 70 }}>
-        <div style={{ fontSize: 28 }}>{mode?.icon ?? '⛷'}</div>
-        <div style={{ fontSize: 10, marginTop: 2 }}>{mode?.label ?? 'Ski'}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ fontSize: 22, lineHeight: 1 }}>{mode?.icon ?? '⛷'}</div>
+        <div style={{ fontSize: 10 }}>{mode?.label ?? 'Ski'}</div>
       </div>
 
-      {/* Clocks + mission status */}
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: 86 }}>
-        {/* Personal watch */}
+      <div style={{ flex: 1 }} />
+
+      {/* Watch: personal time, then FROZEN / SYNC warning and the team's sync time */}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', lineHeight: 1.25 }}>
         <div style={{
           fontSize: 15, fontWeight: 'bold', letterSpacing: 2,
           color: isFrozen ? '#e05555' : approaching ? '#e6b020' : '#a8d8ea',
           fontVariantNumeric: 'tabular-nums',
         }}>{fmtTime(personalTime)}</div>
-        {/* Frozen / approaching warning */}
-        {isFrozen && (
-          <div style={{ fontSize: 8, color: '#e05555', letterSpacing: 1, marginBottom: 1 }}>FROZEN</div>
-        )}
-        {approaching && !isFrozen && (
-          <div style={{ fontSize: 8, color: '#e6b020', letterSpacing: 1, marginBottom: 1 }}>SYNC {minsToSync}m</div>
-        )}
-        {/* Team report time */}
-        <div style={{ fontSize: 9, color: '#446688', letterSpacing: 1 }}>SYNC {fmtTime(reportTime)}</div>
-        <div style={{ fontSize: 10, color: '#aaa', marginTop: 3 }}>DAY {currentDay}/{collapseDay}</div>
-        <div style={{ fontSize: 10, color: '#aaa', marginTop: 2 }}>ENEMY MORALE</div>
+        <div style={{ fontSize: 9, letterSpacing: 1, whiteSpace: 'nowrap' }}>
+          {isFrozen && <span style={{ color: '#e05555' }}>FROZEN · </span>}
+          {approaching && !isFrozen && <span style={{ color: '#e6b020' }}>SYNC {minsToSync}m · </span>}
+          <span style={{ color: '#5577aa' }}>SYNC {fmtTime(reportTime)}</span>
+        </div>
+      </div>
+
+      {/* Day and enemy morale */}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', lineHeight: 1.25, minWidth: 92 }}>
+        <div style={{ fontSize: 10, color: '#aaa' }}>DAY {currentDay}/{collapseDay}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 9, color: '#aaa', whiteSpace: 'nowrap' }}>
+          MORALE
+          <span style={{ color: enemyMorale <= 30 ? '#27ae60' : enemyMorale <= 60 ? '#e6b020' : '#e74c3c' }}>{enemyMorale}%</span>
+        </div>
         <div style={{
-          width: 70, height: 8,
+          width: 92, height: 6,
           background: 'rgba(255,255,255,0.1)',
-          borderRadius: 4, overflow: 'hidden', marginTop: 2,
+          borderRadius: 3, overflow: 'hidden', marginTop: 2,
         }}>
           <div style={{
             width: `${enemyMorale}%`, height: '100%',
@@ -121,7 +130,6 @@ export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing }) {
             transition: 'width 0.5s',
           }} />
         </div>
-        <div style={{ fontSize: 10, color: enemyMorale <= 30 ? '#27ae60' : enemyMorale <= 60 ? '#e6b020' : '#e74c3c', marginTop: 1 }}>{enemyMorale}%</div>
       </div>
     </div>
 
@@ -190,7 +198,7 @@ function CombatBearingLights({ bearing }) {
   return (
     <div style={{
       position: 'fixed',
-      bottom: 'calc(18vh + 6px)',
+      bottom: safeBottom(HUD_BAR_HEIGHT + 8),
       left: '50%',
       transform: 'translateX(-50%)',
       display: 'flex', gap: 120,
@@ -357,7 +365,7 @@ function Minimap({ player, allies, activeAllyId, settlements, invasionPoint, aba
       height={MAP_SIZE}
       style={{
         position: 'fixed',
-        top: 12, left: 12,
+        top: safeTop(12), left: safeLeft(12),
         borderRadius: '50%',
         pointerEvents: 'none',
         zIndex: 110,
