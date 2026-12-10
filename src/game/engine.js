@@ -3,6 +3,15 @@ import { WeatherSystem } from './weather.js'
 import { PlayerController } from './player.js'
 import { initTerrain, sampleHeight } from './terrain.js'
 
+// Three.js FOV is vertical, so a fixed value gets wider sideways as the screen gets wider: 85 on a
+// landscape phone (about 2.2:1) gave about 126 degrees across, which looks like a fish-eye lens.
+// Keep the view about 90 degrees across instead, and never more than 85 degrees top to bottom.
+const H_FOV = 90, MAX_V_FOV = 85
+function fovFor(aspect) {
+  const v = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(H_FOV / 2)) / aspect)
+  return Math.min(MAX_V_FOV, THREE.MathUtils.radToDeg(v))
+}
+
 const CHUNK_SIZE = 500  // metres per terrain chunk
 const TREE_CELL  = 4    // metres per grid square for tree collision lookups
 const SETTLEMENT_VIEW_DIST = 700 // m — settlements further away are hidden (P4)
@@ -119,11 +128,8 @@ export class GameEngine {
     this.scene.background = new THREE.Color(0x2e5580)
 
     // Camera
-    this.camera = new THREE.PerspectiveCamera(
-      85,
-      (canvas.clientWidth || window.innerWidth) / (canvas.clientHeight || window.innerHeight),
-      0.1, 3000
-    )
+    const aspect = (canvas.clientWidth || window.innerWidth) / (canvas.clientHeight || window.innerHeight)
+    this.camera = new THREE.PerspectiveCamera(fovFor(aspect), aspect, 0.1, 3000)
     this.camera.position.set(this.startPosition.x, 2, this.startPosition.z)
 
     // Lighting
@@ -356,6 +362,7 @@ export class GameEngine {
     const w = canvas.clientWidth || window.innerWidth
     const h = canvas.clientHeight || window.innerHeight
     camera.aspect = w / h
+    camera.fov = fovFor(camera.aspect)
     camera.updateProjectionMatrix()
     renderer.setSize(w, h, false)
   }
