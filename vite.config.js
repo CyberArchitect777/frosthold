@@ -16,7 +16,7 @@ export default defineConfig({
         description: "A browser-based PWA inspired by Mike Singleton's 1989 classic Midwinter",
         categories: ['games'],
         display: 'standalone',
-        orientation: 'any',
+        orientation: 'landscape', // the whole game is landscape; a browser tab shows a rotate prompt instead
         background_color: '#0a1628',
         theme_color: '#1e3a5f',
         icons: [

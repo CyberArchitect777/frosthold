@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useGameStore, withActive, gameResult } from './store/gameStore.js'
 import { useOrientation } from './hooks/useOrientation.js'
 import { useGyroscope } from './hooks/useGyroscope.js'
+import { isTouchDevice, isIOS, lockLandscape } from './hooks/landscapeLock.js'
 import { GameEngine, detectPerformanceTier } from './game/engine.js'
 import { AudioManager } from './game/audio.js'
 import { HUD } from './ui/HUD.jsx'
@@ -14,7 +15,22 @@ import { Options } from './ui/Options.jsx'
 import { useSettings } from './store/settingsStore.js'
 import { SnowcatIcon } from './ui/SnowcatIcon.jsx'
 
+// The whole game is landscape (owner, 2026-12-10). A phone or tablet held upright gets a
+// full-screen prompt to turn it; desktops (fine pointer) are never blocked, whatever the window shape.
+// Starting or resuming play also asks for full screen + a landscape lock where allowed (lockLandscape).
+
 export default function App() {
+  const orientation = useOrientation()
+  const needsRotate = orientation === 'portrait' && isTouchDevice()
+  return (
+    <>
+      <Game needsRotate={needsRotate} />
+      {needsRotate && <RotatePrompt />}
+    </>
+  )
+}
+
+function Game({ needsRotate }) {
   const canvasRef = useRef(null)
   const engineRef = useRef(null)
   const audioRef  = useRef(null)
@@ -22,7 +38,6 @@ export default function App() {
   const [showOptions, setShowOptions] = useState(false)
   // One AudioManager per App mount, made on first need (game start or the Options test buttons)
   const getAudio = () => audioRef.current ?? (audioRef.current = new AudioManager(useSettings.getState().soundStyle))
-  const orientation = useOrientation()
   // Tilt readings go straight to the engine (no App re-render per reading, P12), while
   // tilt steering is on, the sensor is live and the scope isn't up
   const tiltLiveRef = useRef(false)
@@ -92,12 +107,12 @@ export default function App() {
     setPerformanceTier(tier)
   }, [setPerformanceTier])
 
-  // Rotating to portrait while skiing → return to hub
+  // Turning a phone upright in the 3D view pauses the game (the rotate prompt covers it); the
+  // pause menu's RESUME carries on once it's sideways again. Turning no longer leaves the 3D view (I21).
   useEffect(() => {
-    if (gamePhase === 'playing' && orientation === 'portrait' && uiMode === 'action') {
-      leaveAction()
-    }
-  }, [orientation]) // eslint-disable-line
+    const s = useGameStore.getState()
+    if (needsRotate && s.gamePhase === 'playing' && s.uiMode === 'action' && !s.isPaused) s.togglePause()
+  }, [needsRotate])
 
   // When coming in from action: charge entry time and jump straight to current character's profile.
   // Exception: if the active character has overrun the sync period, go to the strategy hub
@@ -508,17 +523,17 @@ export default function App() {
 
   if (gamePhase === 'menu') {
     return <>
-      <TitleScreen onStart={() => useGameStore.getState().newGame()} onContinue={continueGame} canContinue={canContinue} onLoad={loadGame} onOptions={() => setShowOptions(true)} />
+      <TitleScreen onStart={() => { lockLandscape(); useGameStore.getState().newGame() }} onContinue={() => { lockLandscape(); continueGame() }} canContinue={canContinue} onLoad={loadGame} onOptions={() => setShowOptions(true)} />
       {optionsPage}
     </>
   }
 
   if (gamePhase === 'won') {
-    return <EndScreen won={true} onRestart={() => useGameStore.getState().newGame()} />
+    return <EndScreen won={true} onRestart={() => { lockLandscape(); useGameStore.getState().newGame() }} />
   }
 
   if (gamePhase === 'lost') {
-    return <EndScreen won={false} onRestart={() => useGameStore.getState().newGame()} />
+    return <EndScreen won={false} onRestart={() => { lockLandscape(); useGameStore.getState().newGame() }} />
   }
 
   return (
@@ -557,7 +572,7 @@ export default function App() {
           nearSettlement={nearSettlement}
           onBack={() => setProfileAllyId(undefined)}
           onMap={() => setUiMode('strategy')}
-          onSki={() => { setUiMode('action'); setProfileAllyId(undefined) }}
+          onSki={() => { lockLandscape(); setUiMode('action'); setProfileAllyId(undefined) }}
           onSwitch={handleSelectCharacter}
           onSnipe={handleSnipe}
         />
@@ -744,18 +759,21 @@ function SituationReport({ report: r, onClose }) {
       background: 'linear-gradient(to bottom, #080f1c, #0d1f3a)',
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       fontFamily: 'Courier New, monospace', color: '#a8d8ea',
-      overflowY: 'auto', padding: '24px 16px 32px',
+      overflowY: 'auto', padding: 'min(24px, 4vh) 16px 24px',
     }}>
       <div style={{ fontSize: 10, letterSpacing: 6, color: '#446688', marginBottom: 4 }}>WATCHES SYNCHRONISED</div>
       <div style={{ fontSize: 'clamp(18px, 4vw, 26px)', letterSpacing: 4, marginBottom: 4 }}>SITUATION REPORT</div>
-      <div style={{ fontSize: 10, color: '#5577aa', letterSpacing: 2, marginBottom: 18 }}>
+      <div style={{ fontSize: 10, color: '#5577aa', letterSpacing: 2, marginBottom: 'min(18px, 3vh)' }}>
         DAY {r.day} · {fmtTime(r.time)}
       </div>
+      {/* Landscape (2026-12-10): enemy and resistance side by side; they stack when narrow */}
       <div style={{
-        width: 'min(420px, 100%)', padding: '12px 16px',
+        width: 'min(760px, 100%)', padding: '12px 16px',
         background: 'rgba(14,30,56,0.9)', border: '1px solid rgba(168,216,234,0.35)',
         borderRadius: 6, fontSize: 12, letterSpacing: 1, lineHeight: 1.8,
+        display: 'flex', flexWrap: 'wrap', gap: '10px 32px',
       }}>
+      <div style={{ flex: '1 1 260px' }}>
       <div style={{ fontSize: 10, letterSpacing: 3, color: '#e74c3c', marginTop: 2 }}>ENEMY</div>
       <Row label="Morale" value={`${e.morale}%`} note={e.moraleChange ? signed(e.moraleChange) : null}
         warn={e.moraleChange > 0} good={e.moraleChange < 0} />
@@ -764,7 +782,9 @@ function SituationReport({ report: r, onClose }) {
       <Row label="Settlements taken this sync" value={e.captured} warn={e.captured > 0} />
       {e.officersCaptured > 0 && <Row label="Officers captured" value={e.officersCaptured} warn />}
       <Row label="Heat mines held" value={`${e.minesHeld} / ${e.totalMines}`} note={e.minesLost ? `+${e.minesLost}` : null} warn={e.minesLost > 0} />
-      <div style={{ fontSize: 10, letterSpacing: 3, color: '#3498db', marginTop: 10 }}>RESISTANCE</div>
+      </div>
+      <div style={{ flex: '1 1 260px' }}>
+      <div style={{ fontSize: 10, letterSpacing: 3, color: '#3498db', marginTop: 2 }}>RESISTANCE</div>
       <Row label="Settlements held" value={`${f.settlementsHeld} / ${f.totalSettlements}`} />
       <Row label="Enemy vehicles destroyed" value={f.kills} good={f.kills > 0} />
       <Row label="Sabotage" value={f.sabotages} good={f.sabotages > 0} />
@@ -774,8 +794,9 @@ function SituationReport({ report: r, onClose }) {
       <Row label="Expected collapse" value={`day ${f.collapseDay}`}
         note={f.collapseChange ? `${signed(f.collapseChange)} days` : null} good={f.collapseChange < 0} warn={f.collapseChange > 0} />
       </div>
+      </div>
       <button ref={okRef} onClick={onClose} style={{
-        marginTop: 20, width: 'min(420px, 100%)', padding: '12px 16px',
+        marginTop: 'min(20px, 3vh)', width: 'min(420px, 100%)', padding: '12px 16px',
         background: 'rgba(14,30,56,0.9)', border: '1px solid rgba(168,216,234,0.5)',
         borderRadius: 6, color: '#a8d8ea', cursor: 'pointer',
         fontSize: 12, fontWeight: 'bold', fontFamily: 'Courier New, monospace', letterSpacing: 3,
@@ -818,20 +839,23 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
       background: 'linear-gradient(to bottom, #080f1c, #0d1f3a)',
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       fontFamily: 'Courier New, monospace', color: '#a8d8ea',
-      zIndex: 200, overflowY: 'auto', padding: '20px 0 32px',
+      zIndex: 200, overflowY: 'auto', padding: 'min(20px, 3vh) 0 24px',
     }}>
+      {/* Landscape (2026-12-10): command column on the left, the team on the right; stacks when narrow */}
+      <div style={HUB_COLUMNS}>
+      <div style={{ ...HUB_COLUMN, alignItems: 'center' }}>
       <div style={{ fontSize: 10, letterSpacing: 6, color: '#446688', marginBottom: 4 }}>COMMAND</div>
       <div style={{ fontSize: 'clamp(18px, 4vw, 26px)', letterSpacing: 4, marginBottom: 6 }}>FROSTHOLD</div>
       <div style={{ fontSize: 10, color: '#5577aa', letterSpacing: 2, marginBottom: 2 }}>
         DAY {currentDay} / {collapseDay}
       </div>
-      <div style={{ fontSize: 10, color: '#446688', letterSpacing: 1, marginBottom: 16 }}>
+      <div style={{ fontSize: 10, color: '#446688', letterSpacing: 1, marginBottom: 'min(16px, 3vh)' }}>
         ENEMY MORALE <span style={{ color: enemyMorale <= 30 ? '#27ae60' : enemyMorale <= 60 ? '#e6b020' : '#e74c3c', fontWeight: 'bold' }}>{enemyMorale}%</span>
       </div>
 
       {downReport && (
         <div style={{
-          width: 'min(380px, 94vw)', padding: '10px 14px', marginBottom: 14,
+          width: '100%', padding: '10px 14px', marginBottom: 14,
           background: 'rgba(60,20,20,0.95)', border: '1px solid rgba(220,80,80,0.6)',
           borderRadius: 6, fontSize: 11, color: '#ee9999', letterSpacing: 1, lineHeight: 1.5,
         }}>
@@ -853,7 +877,7 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
       <button
         onClick={onSync}
         style={{
-          width: 'min(380px, 94vw)', padding: '12px 16px', marginBottom: 20,
+          width: '100%', padding: '12px 16px', marginBottom: 'min(20px, 3vh)',
           background: syncUrgent ? 'rgba(60,20,20,0.95)' : 'rgba(14,30,56,0.9)',
           border: `1px solid ${syncUrgent ? 'rgba(220,80,80,0.7)' : 'rgba(168,216,234,0.35)'}`,
           borderRadius: 6, cursor: 'pointer', fontFamily: 'Courier New, monospace',
@@ -879,7 +903,7 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
       <button
         onClick={onMap}
         style={{
-          width: 'min(380px, 94vw)', padding: '10px 16px', marginBottom: 8,
+          width: '100%', padding: '10px 16px', marginBottom: 8,
           background: 'rgba(14,30,56,0.9)',
           border: '1px solid rgba(168,216,234,0.35)',
           borderRadius: 6, cursor: 'pointer', fontFamily: 'Courier New, monospace',
@@ -898,7 +922,7 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
       <button
         onClick={onSave}
         style={{
-          width: 'min(380px, 94vw)', padding: '10px 16px', marginBottom: 8,
+          width: '100%', padding: '10px 16px', marginBottom: 8,
           background: 'rgba(14,30,56,0.9)',
           border: '1px solid rgba(168,216,234,0.35)',
           borderRadius: 6, cursor: 'pointer', fontFamily: 'Courier New, monospace',
@@ -917,7 +941,7 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
       <button
         onClick={onOptions}
         style={{
-          width: 'min(380px, 94vw)', padding: '10px 16px', marginBottom: 20,
+          width: '100%', padding: '10px 16px', marginBottom: 20,
           background: 'rgba(14,30,56,0.9)',
           border: '1px solid rgba(168,216,234,0.35)',
           borderRadius: 6, cursor: 'pointer', fontFamily: 'Courier New, monospace',
@@ -932,11 +956,14 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
         </div>
       </button>
 
-      <div style={{ fontSize: 9, letterSpacing: 4, color: '#446688', marginBottom: 10, alignSelf: 'flex-start', marginLeft: 'max(3vw, calc(50% - 190px))' }}>
+      </div>
+
+      <div style={HUB_COLUMN}>
+      <div style={{ fontSize: 9, letterSpacing: 4, color: '#446688', marginBottom: 10 }}>
         TEAM — {roster.length} MEMBER{roster.length !== 1 ? 'S' : ''}
       </div>
 
-      <div style={{ width: 'min(380px, 94vw)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
         {roster.map(char => {
           const pt       = char.personalTime ?? 720
           const gone     = char.status !== 'recruited'   // dead or captured
@@ -983,9 +1010,18 @@ function StrategyHub({ onSync, onProfile, onMap, onSave, onOptions, nearSettleme
           )
         })}
       </div>
+      </div>
+      </div>
     </div>
   )
 }
+
+// Two columns side by side when the screen is wide enough (any landscape phone), one when not
+const HUB_COLUMNS = {
+  display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'flex-start',
+  gap: '0 24px', width: '100%',
+}
+const HUB_COLUMN = { width: 'min(94vw, clamp(300px, calc(50vw - 28px), 380px))', display: 'flex', flexDirection: 'column' }
 
 function MiniBar({ value, color, label }) {
   return (
@@ -1395,133 +1431,105 @@ function TitleScreen({ onStart, onContinue, canContinue, onLoad, onOptions }) {
     e.target.value = ''
   }
 
+  // Landscape (2026-12-10): title and story on the left, menu on the right; stacks if the
+  // window is narrow, and scrolls (centred with margin: auto) rather than clipping when short
+  const menuButton = (primary, extra = {}) => ({
+    width: 260,
+    background: primary ? 'linear-gradient(to right, #1e3a5f, #2e5a8f)' : 'rgba(14,30,56,0.8)',
+    border: `2px solid ${primary ? '#a8d8ea' : 'rgba(168,216,234,0.4)'}`,
+    color: '#a8d8ea', cursor: 'pointer',
+    padding: 'clamp(8px, 2.2vh, 14px) 0', borderRadius: 4,
+    fontSize: 16, fontFamily: 'Courier New, monospace', letterSpacing: 3,
+    boxShadow: primary ? '0 0 20px rgba(168,216,234,0.3)' : 'none',
+    ...extra,
+  })
   return (
     <div style={{
       position: 'fixed', inset: 0,
       background: 'linear-gradient(to bottom, #0a1628, #1e3a5f)',
-      display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center',
+      display: 'flex', overflowY: 'auto',
       fontFamily: 'Courier New, monospace',
       color: '#a8d8ea',
       textAlign: 'center',
-      padding: 24,
+      padding: 'min(24px, 4vh) 24px',
     }}>
-      <div style={{ fontSize: 12, color: '#5577aa', letterSpacing: 6, marginBottom: 24 }}>
-        INSPIRED BY MIKE SINGLETON'S MIDWINTER
-      </div>
       <div style={{
-        fontSize: 'clamp(32px, 8vw, 56px)',
-        fontWeight: 'bold', color: '#fff',
-        letterSpacing: 4, marginBottom: 16,
-        textShadow: '0 0 40px rgba(168,216,234,0.6)',
+        margin: 'auto', display: 'flex', flexWrap: 'wrap',
+        alignItems: 'center', justifyContent: 'center',
+        gap: 'min(32px, 5vh) clamp(32px, 6vw, 96px)',
       }}>
-        FROSTHOLD
-      </div>
-      <div style={{ fontSize: 'clamp(14px, 3vw, 18px)', color: '#7aaccc', letterSpacing: 8, marginBottom: 64 }}>
-        SAVE THE ISLAND
-      </div>
+        <div style={{ width: 'min(100%, clamp(280px, calc(100vw - 380px), 400px))' }}>
+          <div style={{ fontSize: 11, color: '#5577aa', letterSpacing: 3, marginBottom: 'min(20px, 3vh)' }}>
+            INSPIRED BY MIKE SINGLETON'S MIDWINTER
+          </div>
+          <div style={{
+            fontSize: 'clamp(32px, min(8vw, 12vh), 56px)',
+            fontWeight: 'bold', color: '#fff',
+            letterSpacing: 4, marginBottom: 'min(12px, 2vh)',
+            textShadow: '0 0 40px rgba(168,216,234,0.6)',
+          }}>
+            FROSTHOLD
+          </div>
+          <div style={{ fontSize: 'clamp(14px, 3vw, 18px)', color: '#7aaccc', letterSpacing: 8, marginBottom: 'min(40px, 6vh)' }}>
+            SAVE THE ISLAND
+          </div>
 
-      <div style={{
-        maxWidth: 400, fontSize: 12, color: '#aaa',
-        lineHeight: 1.7, marginBottom: 48,
-      }}>
-        The enemy general has started the invasion. Recruit allies, sabotage his installations,
-        and prevent the takeover before the last fires go cold.
-      </div>
+          <div style={{ fontSize: 12, color: '#aaa', lineHeight: 1.7, marginBottom: 'min(28px, 4vh)' }}>
+            The enemy general has started the invasion. Recruit allies, sabotage his installations,
+            and prevent the takeover before the last fires go cold.
+          </div>
 
-      {canContinue && (
-        <button
-          onClick={onContinue}
-          style={{
-            width: 260,
-            background: 'linear-gradient(to right, #1a3a1a, #2a5a2a)',
-            border: '2px solid #80ee80',
-            color: '#80ee80', cursor: 'pointer',
-            padding: '14px 0', borderRadius: 4,
-            fontSize: 16, fontFamily: 'Courier New, monospace',
-            letterSpacing: 3, marginBottom: 12,
-            boxShadow: '0 0 20px rgba(128,238,128,0.3)',
-          }}
-        >
-          CONTINUE
-        </button>
-      )}
-      <button
-        onClick={() => replaceGame(onStart)}
-        style={{
-          width: 260,
-          background: canContinue ? 'rgba(14,30,56,0.8)' : 'linear-gradient(to right, #1e3a5f, #2e5a8f)',
-          border: `2px solid ${canContinue ? 'rgba(168,216,234,0.4)' : '#a8d8ea'}`,
-          color: '#a8d8ea', cursor: 'pointer',
-          padding: '14px 0', borderRadius: 4,
-          fontSize: 16, fontFamily: 'Courier New, monospace',
-          letterSpacing: 3, marginBottom: 12,
-          boxShadow: canContinue ? 'none' : '0 0 20px rgba(168,216,234,0.3)',
-        }}
-      >
-        NEW GAME
-      </button>
-      <button
-        onClick={() => setShowGuide(true)}
-        style={{
-          width: 260,
-          background: 'rgba(14,30,56,0.8)',
-          border: '2px solid rgba(168,216,234,0.4)',
-          color: '#a8d8ea', cursor: 'pointer',
-          padding: '14px 0', borderRadius: 4,
-          fontSize: 16, fontFamily: 'Courier New, monospace',
-          letterSpacing: 3, marginBottom: 12,
-        }}
-      >
-        HOW TO PLAY
-      </button>
-      <button
-        onClick={onOptions}
-        style={{
-          width: 260,
-          background: 'rgba(14,30,56,0.8)',
-          border: '2px solid rgba(168,216,234,0.4)',
-          color: '#a8d8ea', cursor: 'pointer',
-          padding: '14px 0', borderRadius: 4,
-          fontSize: 16, fontFamily: 'Courier New, monospace',
-          letterSpacing: 3, marginBottom: 12,
-        }}
-      >
-        OPTIONS
-      </button>
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json"
-        onChange={handleFileChange}
-        style={{ display: 'none' }}
-      />
-      <button
-        onClick={() => { setLoadError(null); fileInputRef.current?.click() }}
-        style={{
-          width: 260,
-          background: 'rgba(14,30,56,0.8)',
-          border: '2px solid rgba(168,216,234,0.4)',
-          color: 'rgba(168,216,234,0.7)', cursor: 'pointer',
-          padding: '14px 0', borderRadius: 4,
-          fontSize: 16, fontFamily: 'Courier New, monospace',
-          letterSpacing: 3,
-        }}
-      >
-        LOAD FILE
-      </button>
-      {loadError && (
-        <div style={{ marginTop: 8, fontSize: 11, color: '#e74c3c', fontFamily: 'Courier New, monospace' }}>
-          {loadError}
+          <div style={{ fontSize: 10, color: '#446688', lineHeight: 1.8 }}>
+            <div>WASD / Arrows — Move | Space — Fire | G — Weapon</div>
+            <div>E — Enter settlement | Tab — Team screen</div>
+            <div>Mobile: Tilt to steer | STRATEGY for the Team screen</div>
+          </div>
         </div>
-      )}
 
-      <div style={{ marginTop: 32, fontSize: 10, color: '#446688', lineHeight: 1.8 }}>
-        <div>WASD / Arrows — Move | Space — Fire | G — Weapon</div>
-        <div>E — Enter settlement | Tab — Team screen</div>
-        <div>Mobile: Tilt to steer | Portrait for the Team screen</div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'min(12px, 2.4vh)' }}>
+          {canContinue && (
+            <button
+              onClick={onContinue}
+              style={menuButton(false, {
+                background: 'linear-gradient(to right, #1a3a1a, #2a5a2a)',
+                border: '2px solid #80ee80', color: '#80ee80',
+                boxShadow: '0 0 20px rgba(128,238,128,0.3)',
+              })}
+            >
+              CONTINUE
+            </button>
+          )}
+          <button onClick={() => replaceGame(onStart)} style={menuButton(!canContinue)}>
+            NEW GAME
+          </button>
+          <button onClick={() => setShowGuide(true)} style={menuButton(false)}>
+            HOW TO PLAY
+          </button>
+          <button onClick={onOptions} style={menuButton(false)}>
+            OPTIONS
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleFileChange}
+            style={{ display: 'none' }}
+          />
+          <button
+            onClick={() => { setLoadError(null); fileInputRef.current?.click() }}
+            style={menuButton(false, { color: 'rgba(168,216,234,0.7)' })}
+          >
+            LOAD FILE
+          </button>
+          {loadError && (
+            <div style={{ fontSize: 11, color: '#e74c3c', fontFamily: 'Courier New, monospace' }}>
+              {loadError}
+            </div>
+          )}
+        </div>
       </div>
+
       {replaceWith && (
         <ReplaceDialog
           onCancel={() => setReplaceWith(null)}
@@ -1612,6 +1620,36 @@ function SnowCanvas() {
       height={window.innerHeight}
       style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: -1 }}
     />
+  )
+}
+
+// Shown over everything while a phone or tablet is held upright
+function RotatePrompt() {
+  return (
+    <div role="alertdialog" aria-modal="true" aria-label="Rotate your device" style={{
+      position: 'fixed', inset: 0, zIndex: 1000,
+      background: 'linear-gradient(to bottom, #080f1c, #0d1f3a)',
+      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+      fontFamily: 'Courier New, monospace', color: '#a8d8ea', textAlign: 'center', padding: 24,
+    }}>
+      <style>{`@keyframes fh-rotate { 0%,25% { transform: rotate(0deg) } 60%,100% { transform: rotate(-90deg) } }`}</style>
+      <div style={{
+        width: 40, height: 66, border: '3px solid #a8d8ea', borderRadius: 8, marginBottom: 36,
+        animation: 'fh-rotate 2.4s ease-in-out infinite alternate', boxSizing: 'border-box',
+        display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: 4,
+      }}>
+        <div style={{ width: 10, height: 3, borderRadius: 2, background: '#a8d8ea' }} />
+      </div>
+      <div style={{ fontSize: 18, letterSpacing: 4, marginBottom: 10 }}>ROTATE YOUR DEVICE</div>
+      <div style={{ fontSize: 12, color: '#5577aa', letterSpacing: 1, lineHeight: 1.7, maxWidth: 280 }}>
+        Frosthold is played in landscape. Turn your phone sideways to continue.
+      </div>
+      <div style={{ fontSize: 11, color: '#446688', letterSpacing: 1, lineHeight: 1.7, maxWidth: 280, marginTop: 14 }}>
+        {isIOS()
+          ? 'If it won\'t turn, switch off Portrait Orientation Lock in Control Centre.'
+          : 'If it won\'t turn, switch on Auto-rotate in your quick settings.'}
+      </div>
+    </div>
   )
 }
 

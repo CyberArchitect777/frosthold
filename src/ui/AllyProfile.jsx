@@ -265,25 +265,31 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
       background: 'linear-gradient(to bottom, #080f1c, #0d1f3a)',
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       fontFamily: 'Courier New, monospace', color: '#a8d8ea',
-      zIndex: 200, overflowY: 'auto', padding: '20px 0 32px',
+      zIndex: 200, overflowY: 'auto', padding: 'min(20px, 3vh) 0 24px',
     }}>
-      <div style={{ fontSize: 10, letterSpacing: 6, color: '#446688', marginBottom: 12 }}>PROFILE</div>
+      {/* Landscape (2026-12-10): the character on the left, actions on the right; stacks when narrow */}
+      <div style={{
+        display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'flex-start',
+        gap: '0 24px', width: '100%',
+      }}>
+      <div style={{ ...PROFILE_COLUMN, alignItems: 'center' }}>
+      <div style={{ fontSize: 10, letterSpacing: 6, color: '#446688', marginBottom: 'min(12px, 2vh)' }}>PROFILE</div>
 
       {/* Personal watch */}
       <div style={{
-        fontSize: 'clamp(36px, 9vw, 52px)', fontWeight: 'bold',
+        fontSize: 'clamp(32px, min(9vw, 11vh), 52px)', fontWeight: 'bold',
         letterSpacing: 4, color: clockColor,
         fontVariantNumeric: 'tabular-nums', marginBottom: 4,
       }}>{fmtTime(pt)}</div>
 
-      <div style={{ fontSize: 10, letterSpacing: 2, color: clockColor, marginBottom: 20 }}>
+      <div style={{ fontSize: 10, letterSpacing: 2, color: clockColor, marginBottom: 'min(20px, 3vh)' }}>
         {isFrozen
           ? `FROZEN — ${Math.round(pt - reportTime)}m OVER SYNC`
           : approaching ? `SYNC IN ${Math.round(minsLeft)}m`
           : `SYNC AT ${fmtTime(reportTime)}`}
       </div>
 
-      <div style={{ width: 'min(360px, 94vw)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
 
         {/* Identity + status */}
         <InfoBlock>
@@ -335,11 +341,13 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
         </InfoBlock>
 
       </div>
+      </div>
 
+      <div style={{ ...PROFILE_COLUMN, alignItems: 'stretch' }}>
       {/* Feedback flash */}
       {feedback && (
         <div style={{
-          margin: '12px 0', padding: '6px 16px',
+          margin: '12px 0 0', padding: '6px 16px', textAlign: 'center',
           background: 'rgba(168,216,234,0.1)',
           border: '1px solid rgba(168,216,234,0.3)',
           borderRadius: 4, fontSize: 10, color: '#a8d8ea', letterSpacing: 1,
@@ -347,7 +355,7 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
       )}
 
       {/* Action buttons */}
-      <div style={{ width: 'min(360px, 94vw)', display: 'flex', flexDirection: 'column', gap: 8, marginTop: 16 }}>
+      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8, marginTop: 16 }}>
 
         {/* SKI / DEPLOY */}
         {isActive ? (
@@ -439,9 +447,14 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
           }}
         >BACK TO TEAM</button>
       </div>
+      </div>
+      </div>
     </div>
   )
 }
+
+// Two columns side by side on any landscape phone, one when the screen is narrow
+const PROFILE_COLUMN = { width: 'min(94vw, clamp(300px, calc(50vw - 28px), 360px))', display: 'flex', flexDirection: 'column' }
 
 function InfoBlock({ label, children, style = {} }) {
   return (

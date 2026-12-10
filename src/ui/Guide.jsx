@@ -104,7 +104,7 @@ export function Guide({ onBack }) {
 
         <Section title="MOBILE CONTROLS">
           <p>On mobile devices, use the on-screen buttons to control movement and actions, with the option to steer by tilting the device.</p>
-          <p>Rotate your phone into portrait orientation to access the Team screen.</p>
+          <p>The game is played in landscape. Tap STRATEGY at the top right of the 3D view to access the Team screen.</p>
         </Section>
 
         <button onClick={onBack} style={{
