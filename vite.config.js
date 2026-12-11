@@ -15,7 +15,9 @@ export default defineConfig({
         short_name: 'Frosthold',
         description: "A browser-based PWA inspired by Mike Singleton's 1989 classic Midwinter",
         categories: ['games'],
-        display: 'standalone',
+        // Installed app: no browser bars and no phone status bar (Android). Browsers that don't support
+        // full screen for apps (iPhone, desktop Chrome) fall back to standalone.
+        display: 'fullscreen',
         orientation: 'landscape', // the whole game is landscape; a browser tab shows a rotate prompt instead
         background_color: '#0a1628',
         theme_color: '#1e3a5f',
