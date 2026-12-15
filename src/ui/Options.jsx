@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useSettings, FOV_MIN, FOV_MAX, FOV_DEFAULT } from '../store/settingsStore.js'
+import { BUILD_LABEL } from '../buildInfo.js'
 
 // Options page, opened from the title screen and the Team screen.
 // audio: the game's AudioManager, used by the test buttons.
@@ -85,6 +86,8 @@ export function Options({ audio, onBack }) {
           color: '#a8d8ea', cursor: 'pointer', padding: '12px 0', borderRadius: 4,
           fontSize: 14, fontFamily: 'Courier New, monospace', letterSpacing: 3,
         }}>BACK</button>
+
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: 9, letterSpacing: 2, color: '#6a8fb5' }}>{BUILD_LABEL}</div>
       </div>
     </div>
   )

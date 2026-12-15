@@ -15,6 +15,7 @@ import { Options } from './ui/Options.jsx'
 import { useSettings } from './store/settingsStore.js'
 import { SnowcatIcon } from './ui/SnowcatIcon.jsx'
 import { safeLeft, safeRight, safeTop, safeBottom } from './ui/safeArea.js'
+import { BUILD_LABEL } from './buildInfo.js'
 
 // The whole game is landscape (owner, 2026-12-10). A phone or tablet held upright gets a
 // full-screen prompt to turn it; desktops (fine pointer) are never blocked, whatever the window shape.
@@ -1565,6 +1566,12 @@ function TitleScreen({ onStart, onContinue, canContinue, onLoad, onOptions }) {
         />
       )}
       {showGuide && <Guide onBack={() => setShowGuide(false)} />}
+
+      {/* Which version this is: the commit's date (owner, 2026-12-15) */}
+      <div style={{
+        position: 'fixed', bottom: safeBottom(6), right: safeRight(10), zIndex: 1,
+        fontSize: 9, letterSpacing: 2, color: '#6a8fb5', fontFamily: 'Courier New, monospace', pointerEvents: 'none',
+      }}>{BUILD_LABEL}</div>
 
       <SnowCanvas />
     </div>

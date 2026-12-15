@@ -1,10 +1,24 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { execFileSync } from 'node:child_process'
+
+// The date and time (UTC) of the commit being built, shown on the title and Options screens
+// (src/buildInfo.js). A build with uncommitted changes adds "+ changes"; without git, "unknown".
+function commitDate() {
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim()
+  try {
+    const date = git('log', '-1', '--date=format-local:%d %b %Y %H:%M UTC', '--format=%cd')
+    return git('status', '--porcelain') ? `${date} + changes` : date
+  } catch {
+    return 'unknown'
+  }
+}
 
 export default defineConfig({
   // GitHub Pages serves from /<repo>/; the deploy workflow sets BASE_PATH
   base: process.env.BASE_PATH || '/',
+  define: { __COMMIT_DATE__: JSON.stringify(commitDate()) },
   plugins: [
     react(),
     VitePWA({
