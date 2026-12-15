@@ -20,6 +20,29 @@ const BUILDING_CELL = 16          // m — grid square for building collision lo
 const NO_BUILDINGS = []
 const GUN_COOLDOWN_MS     = 250   // C13: at most 4 rounds a second (a kill takes about 2.5 s from the snowcat)
 const MISSILE_COOLDOWN_MS = 1000  // and one missile a second
+// C2: both weapons fire where the crosshair points. Horizontal angle (degrees) within which a target counts.
+const GUN_AIM_DEG     = 8
+const MISSILE_AIM_DEG = 20
+const MISSILE_SPEED   = 35   // m/s across the ground
+const MISSILE_GRAVITY = 2    // m/s² (enemy missiles fall the same)
+// I12: enemy vehicles between syncs. A vehicle parked on a settlement (a siege, or a factory clone)
+// waits SIEGE_STANDOFF m out from it instead of among its buildings, and every vehicle drives a
+// slow loop around its spot so it isn't parked. Display only: the store's positions don't change.
+const SIEGE_NEAR     = 40   // m — a vehicle this close to a settlement centre is moved out
+const SIEGE_STANDOFF = 70   // m from the settlement centre
+const PATROL_RADIUS  = 20   // m
+const PATROL_SPEED   = 3    // m/s
+const COMBAT_RANGE   = 200  // m — an enemy this close starts a fight
+// N9: flags over settlements the enemy holds or besieges, and burnt-out sabotaged buildings
+const FLAG_COLOUR = { captured: 0xb3201c, contested: 0xe07a1c }
+const CHARRED_COLOUR = 0x231d1a
+
+// A stable number in [0, 1) from a string (an enemy vehicle's id)
+function hash01(str) {
+  let h = 2166136261
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) }
+  return (h >>> 0) / 4294967296
+}
 
 // Half-width (x) and half-depth (z) of each building's footprint, in metres —
 // used for its foundation and for collisions
@@ -76,7 +99,10 @@ export class GameEngine {
     this._collisionCooldown = 0
 
     // Combat state
-    this._enemyVehicleData = []     // synced from store
+    this._enemyVehicleData = []     // live 3D positions [{ id, x, z, sx, sz, bx, bz, phase, heading }] (I12)
+    this._enemyFightSpots = new Map() // id → { x, z, sx, sz }: where a vehicle ended a fight (C11)
+    this._patrolT = 0               // seconds of 3D play, drives the patrol loops
+    this._settlementStatus = { captured: [], contested: [], sabotaged: [] } // N9
     this._combatActive = false
     this._combatEnemies = []        // [{ id, x, z, vx, vz, fireTimer, hits, zigPhase }]
     this._combatEnemyMeshes = new Map() // id → { body, turret, bodyGeo, turretGeo, mat }
@@ -592,11 +618,12 @@ export class GameEngine {
 
     this._updateExplosions(dt)
 
-    // Combat update or proximity check
+    // Enemy vehicles drive their loops, then combat update or proximity check
+    this._updateEnemyPatrol(dt)
     if (this._enemyVehicleData.length > 0) {
       const px = playerState.position.x, pz = playerState.position.z
       for (const v of this._enemyVehicleData) {
-        if (Math.hypot(v.x - px, v.z - pz) < 200) this._enterCombat(v)
+        if (Math.hypot(v.x - px, v.z - pz) < COMBAT_RANGE) this._enterCombat(v)
       }
     }
     if (this._combatActive) this._updateCombat(dt)
@@ -902,15 +929,20 @@ export class GameEngine {
       [[0, -2.4], [-2.7, -0.7], [2.7, -0.7], [-1.7, 2.2], [1.7, 2.2]],
     ]
 
+    this._settlementMeshes = []   // per settlement: building type → its meshes (N9)
+    this._settlementFlags = []    // per settlement: its flag, made when first needed (N9)
+
     for (const s of settlements) {
       const group = new THREE.Group()
       const offsets = OFFSETS[s.buildings.length - 1]
+      const byType = new Map()
 
       for (let b = 0; b < s.buildings.length; b++) {
         const [ox, oz] = offsets[b]
         const bType = s.buildings[b]
         const bMeshes = this._makeBuildingMeshes(bType, s.x + ox, s.z + oz)
-        bMeshes.forEach(m => group.add(m))
+        bMeshes.forEach(m => { m.userData.baseMat = m.material; group.add(m) })
+        byType.set(bType, [...(byType.get(bType) ?? []), ...bMeshes])
         const [hw, hd] = BUILDING_FOOTPRINT[bType] ?? BUILDING_FOOTPRINT.house
         this._buildingPositions.push({ x: s.x + ox, z: s.z + oz, y: sampleHeight(s.x + ox, s.z + oz), hw, hd })
       }
@@ -919,6 +951,8 @@ export class GameEngine {
       this.scene.add(group)
       this._settlementGroups.push(group)
       this._settlementData.push({ settlementId: s.id, allyId: s.allyId, x: s.x, z: s.z })
+      this._settlementMeshes.push(byType)
+      this._settlementFlags.push(null)
     }
 
     this._buildingGrid = new Map()
@@ -933,11 +967,82 @@ export class GameEngine {
       }
     }
     this._lastCull = 0
-
+    this._applySettlementStatus()
   }
 
-  setEnemyVehicles(vehicles) {
-    this._enemyVehicleData = vehicles ?? []
+  // N9: what the enemy holds or besieges, and what's been blown up, from the store:
+  // { captured: [settlementId], contested: [settlementId], sabotaged: ['settlementId:buildingType'] }
+  setSettlementStatus(status) {
+    this._settlementStatus = {
+      captured: status?.captured ?? [], contested: status?.contested ?? [], sabotaged: status?.sabotaged ?? [],
+    }
+    this._applySettlementStatus()
+  }
+
+  // A red flag flies over a settlement the enemy holds, an orange one over a settlement under siege;
+  // a sabotaged building is burnt black
+  _applySettlementStatus() {
+    if (!this._settlementData || !this._settlementStatus) return
+    const { captured, contested, sabotaged } = this._settlementStatus
+    const held = new Set(captured), sieged = new Set(contested), burnt = new Set(sabotaged)
+    const charred = this._sharedPart('charred', () => new THREE.MeshLambertMaterial({ color: CHARRED_COLOUR }))
+    for (let i = 0; i < this._settlementData.length; i++) {
+      const s = this._settlementData[i]
+      for (const [type, meshes] of this._settlementMeshes[i]) {
+        const isBurnt = burnt.has(`${s.settlementId}:${type}`)
+        for (const m of meshes) m.material = isBurnt ? charred : m.userData.baseMat
+      }
+      const state = held.has(s.settlementId) ? 'captured' : sieged.has(s.settlementId) ? 'contested' : null
+      let flag = this._settlementFlags[i]
+      if (!state) { if (flag) flag.visible = false; continue }
+      if (!flag) {
+        flag = this._makeFlag(s.x, s.z)
+        this._settlementGroups[i].add(flag)
+        this._settlementFlags[i] = flag
+      }
+      flag.visible = true
+      flag.userData.cloth.material = this._sharedPart(`flag${state}`,
+        () => new THREE.MeshLambertMaterial({ color: FLAG_COLOUR[state], side: THREE.DoubleSide }))
+    }
+  }
+
+  // A flagpole just outside the settlement's buildings (they reach about 6 m from the centre)
+  _makeFlag(sx, sz) {
+    const x = sx + 1.5, z = sz + 7
+    const y = sampleHeight(x, z)
+    const flag = new THREE.Group()
+    const pole = new THREE.Mesh(
+      this._sharedPart('flagpole', () => new THREE.CylinderGeometry(0.07, 0.07, 6, 6)),
+      this._sharedPart('m4a4a4a', () => new THREE.MeshLambertMaterial({ color: 0x4a4a4a })))
+    pole.position.set(x, y + 3, z)
+    const cloth = new THREE.Mesh(this._sharedPart('flagcloth', () => new THREE.BoxGeometry(1.8, 1.1, 0.04)))
+    cloth.position.set(x + 0.95, y + 5.35, z)
+    pole.castShadow = cloth.castShadow = true
+    flag.add(pole, cloth)
+    flag.userData.cloth = cloth
+    return flag
+  }
+
+  // period: the store's reportTime. A new one means a sync has happened.
+  setEnemyVehicles(vehicles, period) {
+    const list = vehicles ?? []
+    // C11: a vehicle stays where it ended a fight until the next sync (a besieger, which the store
+    // never moves, then goes back to its post) or until the store moves it
+    const reset = new Set()
+    for (const [id, spot] of this._enemyFightSpots) {
+      const v = list.find(v => v.id === id)
+      const newPeriod = period !== undefined && this._enemyPeriod !== undefined && period !== this._enemyPeriod
+      if (!v || v.x !== spot.sx || v.z !== spot.sz || newPeriod) { this._enemyFightSpots.delete(id); reset.add(id) }
+    }
+    if (period !== undefined) this._enemyPeriod = period
+    const prev = new Map(this._enemyVehicleData.map(e => [e.id, e]))
+    this._enemyVehicleData = list.map(v => {
+      const old = prev.get(v.id)
+      if (old && !reset.has(v.id) && old.sx === v.x && old.sz === v.z) return old   // unchanged: keep it moving smoothly
+      const spot = this._enemyFightSpots.get(v.id) ?? this._enemySpot(v)
+      return { id: v.id, sx: v.x, sz: v.z, bx: spot.x, bz: spot.z, x: spot.x, z: spot.z,
+        phase: hash01(v.id) * Math.PI * 2, heading: 0 }
+    })
 
     // Sync world enemy vehicle meshes
     const activeIds = new Set(this._enemyVehicleData.map(v => v.id))
@@ -958,8 +1063,8 @@ export class GameEngine {
         this._worldEnemyMeshes.set(v.id, { mesh, bodyGeo, mat })
       }
       const entry = this._worldEnemyMeshes.get(v.id)
-      const h = sampleHeight(v.x, v.z)
-      entry.mesh.position.set(v.x, h + 0.5, v.z)
+      entry.mesh.position.set(v.x, sampleHeight(v.x, v.z) + 0.5, v.z)
+      entry.mesh.rotation.y = v.heading
       entry.mesh.visible = !combatIds.has(v.id)
     }
 
@@ -969,6 +1074,51 @@ export class GameEngine {
         if (!activeIds.has(enemy.id)) this._destroyCombatEnemy(enemy.id, true)
       }
     }
+  }
+
+  // I12: the centre of a vehicle's loop. On (or right next to) a settlement it waits out on dry land
+  // SIEGE_STANDOFF m away, in a direction fixed by its id, rather than among the buildings.
+  _enemySpot(v) {
+    let near = null, nearD = SIEGE_NEAR
+    for (const s of this._settlementData ?? []) {
+      const d = Math.hypot(s.x - v.x, s.z - v.z)
+      if (d < nearD) { near = s; nearD = d }
+    }
+    if (!near) return { x: v.x, z: v.z }
+    const a0 = hash01(v.id) * Math.PI * 2
+    for (let k = 0; k < 8; k++) {
+      const a = a0 + k * Math.PI / 4
+      const x = near.x + Math.cos(a) * SIEGE_STANDOFF, z = near.z + Math.sin(a) * SIEGE_STANDOFF
+      if (sampleHeight(x, z) > 1) return { x, z }
+    }
+    return { x: v.x, z: v.z }
+  }
+
+  // I12: each vehicle not in a fight drives a slow loop around its spot (holding still rather than
+  // driving into the sea), so the world's vehicles aren't parked between syncs
+  _updateEnemyPatrol(dt) {
+    this._patrolT += dt
+    const fighting = this._combatActive ? new Set(this._combatEnemies.map(e => e.id)) : null
+    for (const v of this._enemyVehicleData) {
+      if (fighting?.has(v.id)) continue
+      const a = v.phase + this._patrolT * PATROL_SPEED / PATROL_RADIUS
+      const x = v.bx + Math.cos(a) * PATROL_RADIUS, z = v.bz + Math.sin(a) * PATROL_RADIUS
+      const h = sampleHeight(x, z)
+      if (h <= 0.5) continue
+      v.x = x; v.z = z
+      v.heading = Math.atan2(-Math.sin(a), Math.cos(a))   // along the loop, as combat headings are atan2(vx, vz)
+      const entry = this._worldEnemyMeshes.get(v.id)
+      if (entry) { entry.mesh.position.set(x, h + 0.5, z); entry.mesh.rotation.y = v.heading }
+    }
+  }
+
+  // N14: where every enemy vehicle is in the 3D world right now (the minimap), fighting ones included
+  enemyPositions() {
+    const fighting = new Map(this._combatEnemies.map(e => [e.id, e]))
+    return this._enemyVehicleData.map(v => {
+      const e = fighting.get(v.id) ?? v
+      return { x: e.x, z: e.z, fighting: fighting.has(v.id) }
+    })
   }
 
   _nearestCombatEnemy() {
@@ -981,10 +1131,25 @@ export class GameEngine {
     })
   }
 
+  // C2: the combat enemy closest to the crosshair's direction, if one is within maxDeg of it
+  // (horizontally). Both weapons use it, so both fire where the player is pointing.
+  _aimedCombatEnemy(maxDeg) {
+    const pp = this.camera.position
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion)
+    const heading = Math.atan2(fwd.x, fwd.z)
+    let best = null, bestDeg = maxDeg
+    for (const e of this._combatEnemies) {
+      let d = Math.atan2(e.x - pp.x, e.z - pp.z) - heading
+      d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI
+      if (d <= bestDeg) { best = e; bestDeg = d }
+    }
+    return best
+  }
+
+  // The missile flies the way the crosshair points. Its climb is set for the enemy nearest the
+  // crosshair (within MISSILE_AIM_DEG), allowing for its fall (C10), or follows the camera's pitch.
   fireMissile() {
     if (!this._combatActive) return
-    const enemy = this._nearestCombatEnemy()
-    if (!enemy) return
     const mGeo = new THREE.SphereGeometry(0.18, 6, 6)
     const mesh = new THREE.Mesh(mGeo, this._missileMat)
     const pp = this.camera.position
@@ -993,19 +1158,21 @@ export class GameEngine {
     const hLen = Math.hypot(fwd.x, fwd.z) || 1
     const hx = fwd.x / hLen, hz = fwd.z / hLen
 
-    const enemyH = sampleHeight(enemy.x, enemy.z) + 0.8
-    const horizDist = Math.hypot(enemy.x - pp.x, enemy.z - pp.z) || 1
-    const slope = (enemyH - pp.y) / horizDist
-    const totalMag = Math.hypot(1, slope)
-    const SPEED = 35
+    let vy = fwd.y / hLen * MISSILE_SPEED
+    const target = this._aimedCombatEnemy(MISSILE_AIM_DEG)
+    if (target) {
+      // Time to reach the target's distance along the line of fire, then the climb that lands it there
+      const along = Math.max(1, (target.x - pp.x) * hx + (target.z - pp.z) * hz)
+      const t = along / MISSILE_SPEED
+      const targetH = sampleHeight(target.x, target.z) + 0.8
+      vy = (targetH - pp.y + 0.5 * MISSILE_GRAVITY * t * t) / t
+    }
 
     this.scene.add(mesh)
     this._playerMissiles.push({
       mesh, geo: mGeo,
       x: pp.x, y: pp.y, z: pp.z,
-      vx: hx / totalMag * SPEED,
-      vy: slope / totalMag * SPEED,
-      vz: hz / totalMag * SPEED,
+      vx: hx * MISSILE_SPEED, vy, vz: hz * MISSILE_SPEED,
     })
     this._audio?.playMissileLaunch()
   }
@@ -1025,12 +1192,13 @@ export class GameEngine {
     return true
   }
 
+  // C2: the gun hits only an enemy near the crosshair (within GUN_AIM_DEG); it used to hit the
+  // nearest enemy wherever the player was facing
   fireGun() {
     if (!this._combatActive) return false
-    const enemy = this._nearestCombatEnemy()
-    if (!enemy) return false
+    const enemy = this._aimedCombatEnemy(GUN_AIM_DEG)
     const hitChance = this._travelMode === 'snowcat' ? 0.50 : 0.25
-    const hit = Math.random() < hitChance
+    const hit = !!enemy && Math.random() < hitChance
     this._audio?.playGunShot()              // every shot is heard; a miss also ricochets
     if (!hit) this._audio?.playRicochet()
     if (hit) {
@@ -1138,10 +1306,9 @@ export class GameEngine {
   // Returns { hit: bool, vehicleId?, destroyed?, hits? }
   snipeFire(weaponType) {
     if (!this._snipeActive) return { hit: false }
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion)
-    const fwdH = new THREE.Vector3(fwd.x, 0, fwd.z)
-    if (fwdH.lengthSq() < 0.001) return { hit: false }
-    fwdH.normalize()
+    // The scope's real line of sight, up/down included (C5: aim used to ignore pitch, so a
+    // shot at the sky above a vehicle still hit it)
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize()
 
     const aimDeg = weaponType === 'missile' ? 10 : 6
     let bestVehicle = null, bestAngle = Infinity
@@ -1150,8 +1317,9 @@ export class GameEngine {
       const dx = v.x - this._snipeX, dz = v.z - this._snipeZ
       const dist = Math.hypot(dx, dz)
       if (dist > this._snipeRange) continue
-      const toEnemy = new THREE.Vector3(dx, 0, dz).normalize()
-      const dot = Math.max(-1, Math.min(1, fwdH.dot(toEnemy)))
+      const dy = sampleHeight(v.x, v.z) + 0.5 - this._snipeY   // to the middle of its hull
+      const toEnemy = new THREE.Vector3(dx, dy, dz).normalize()
+      const dot = Math.max(-1, Math.min(1, fwd.dot(toEnemy)))
       const angleDeg = Math.acos(dot) * (180 / Math.PI)
       if (angleDeg < aimDeg && angleDeg < bestAngle) {
         bestAngle = angleDeg
@@ -1258,10 +1426,25 @@ export class GameEngine {
     this._enemyMissiles = []
 
     if (eventType === 'retreat') {
-      // Restore world meshes — vehicles survive
+      // Restore world meshes — vehicles survive, and stay where the fight left them (C11: they used
+      // to jump back to where they started, often close enough to start the fight again at once).
+      // Their loop is centred so that it carries on from that spot.
+      const now = this._patrolT
       for (const e of this._combatEnemies) {
+        const v = this._enemyVehicleData.find(v => v.id === e.id)
+        if (v) {
+          const a = v.phase + now * PATROL_SPEED / PATROL_RADIUS
+          v.bx = e.x - Math.cos(a) * PATROL_RADIUS
+          v.bz = e.z - Math.sin(a) * PATROL_RADIUS
+          v.x = e.x; v.z = e.z; v.heading = e.heading
+          this._enemyFightSpots.set(e.id, { x: v.bx, z: v.bz, sx: v.sx, sz: v.sz })
+        }
         const we = this._worldEnemyMeshes.get(e.id)
-        if (we) we.mesh.visible = true
+        if (we) {
+          we.mesh.visible = true
+          we.mesh.position.set(e.x, sampleHeight(e.x, e.z) + 0.5, e.z)
+          we.mesh.rotation.y = e.heading
+        }
       }
     }
 
@@ -1372,7 +1555,7 @@ export class GameEngine {
     for (let i = this._playerMissiles.length - 1; i >= 0; i--) {
       const m = this._playerMissiles[i]
       m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt
-      m.vy -= 2 * dt
+      m.vy -= MISSILE_GRAVITY * dt
       m.mesh.position.set(m.x, m.y, m.z)
 
       const gh = sampleHeight(m.x, m.z)
@@ -1397,7 +1580,7 @@ export class GameEngine {
     for (let i = this._enemyMissiles.length - 1; i >= 0; i--) {
       const m = this._enemyMissiles[i]
       m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt
-      m.vy -= 2 * dt
+      m.vy -= MISSILE_GRAVITY * dt
       m.mesh.position.set(m.x, m.y, m.z)
 
       const gh = sampleHeight(m.x, m.z)

@@ -9,7 +9,7 @@ function fmtTime(mins) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
-export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing }) {
+export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing, getEnemyPositions }) {
   const player = useGameStore(s => s.player)
   const enemyMorale = useGameStore(s => s.enemyMorale)
   const collapseDay       = useGameStore(s => s.collapseDay)
@@ -170,7 +170,7 @@ export function HUD({ terrainDebug, showDebug, inCombat, enemyBearing }) {
     )}
 
     {/* Minimap */}
-    <Minimap player={player} allies={allies} activeAllyId={activeAllyId} settlements={settlements} invasionPoint={invasionPoint} abandonedVehicles={abandonedVehicles} />
+    <Minimap player={player} allies={allies} activeAllyId={activeAllyId} settlements={settlements} invasionPoint={invasionPoint} abandonedVehicles={abandonedVehicles} getEnemyPositions={getEnemyPositions} />
     </>
   )
 }
@@ -249,7 +249,7 @@ function getCompassDir(radians) {
 const MAP_SIZE = 110 // canvas px
 const MINIMAP_VIEW_RADIUS = 225 // world units (metres) visible from player centre
 
-function Minimap({ player, allies, activeAllyId, settlements, invasionPoint, abandonedVehicles }) {
+function Minimap({ player, allies, activeAllyId, settlements, invasionPoint, abandonedVehicles, getEnemyPositions }) {
   const canvasRef = useRef(null)
 
   useEffect(() => {
@@ -319,6 +319,24 @@ function Minimap({ player, allies, activeAllyId, settlements, invasionPoint, aba
       ctx.fillStyle = v.type === 'snowcat' ? '#f39c12' : '#7ec8e3'
       ctx.fill()
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'
+      ctx.lineWidth = 1
+      ctx.stroke()
+    }
+
+    // Enemy vehicles where they are in the 3D world (N14): red diamonds, brighter when fighting
+    for (const e of (getEnemyPositions?.() ?? [])) {
+      const { mx, my } = worldToMap(e.x, e.z)
+      if (mx < -4 || mx > w + 4 || my < -4 || my > h + 4) continue
+      const s = e.fighting ? 4 : 3.5
+      ctx.beginPath()
+      ctx.moveTo(mx, my - s)
+      ctx.lineTo(mx + s, my)
+      ctx.lineTo(mx, my + s)
+      ctx.lineTo(mx - s, my)
+      ctx.closePath()
+      ctx.fillStyle = e.fighting ? '#ff3b30' : '#c0392b'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'
       ctx.lineWidth = 1
       ctx.stroke()
     }

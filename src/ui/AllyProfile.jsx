@@ -258,6 +258,13 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
     }
   }
 
+  // I3: once the watch has run out the character can't act until the sync, so no tile works
+  // (only REST used to refuse); the tiles still show what's here
+  if (isActive && isFrozen) {
+    for (let i = 0; i < buildingTiles.length; i++) {
+      buildingTiles[i] = { ...buildingTiles[i], action: null, highlight: false, sub: 'Frozen — wait for the sync' }
+    }
+  }
 
   return (
     <div style={{

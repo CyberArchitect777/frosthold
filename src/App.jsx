@@ -31,6 +31,15 @@ export default function App() {
   )
 }
 
+// What the 3D world shows of the war at each settlement (N9): engine.setSettlementStatus
+function settlementStatus(s) {
+  return {
+    captured: s.capturedSettlements,
+    contested: s.contestedSettlements.map(c => c.id),
+    sabotaged: s.sabotagedBuildings,
+  }
+}
+
 function Game({ needsRotate }) {
   const canvasRef = useRef(null)
   const engineRef = useRef(null)
@@ -68,6 +77,9 @@ function Game({ needsRotate }) {
   const abandonVehicle        = useGameStore(s => s.abandonVehicle)
   const abandonedVehicles     = useGameStore(s => s.abandonedVehicles)
   const enemyVehicles         = useGameStore(s => s.enemyVehicles)
+  const capturedSettlements   = useGameStore(s => s.capturedSettlements)
+  const contestedSettlements  = useGameStore(s => s.contestedSettlements)
+  const sabotagedBuildings    = useGameStore(s => s.sabotagedBuildings)
   const inCombat              = useGameStore(s => s.inCombat)
   const enterCombat           = useGameStore(s => s.enterCombat)
   const exitCombat            = useGameStore(s => s.exitCombat)
@@ -266,8 +278,9 @@ function Game({ needsRotate }) {
     // Place settlement buildings at ally locations
     const { settlements: currentSettlements, enemyVehicles: currentEnemies, abandonedVehicles: currentAbandoned } = useGameStore.getState()
     if (currentSettlements.length > 0) engine.setSettlements(currentSettlements)
+    engine.setSettlementStatus(settlementStatus(useGameStore.getState()))
     // Vehicles too: after Continue they haven't changed, so their effects below don't fire
-    engine.setEnemyVehicles(currentEnemies)
+    engine.setEnemyVehicles(currentEnemies, useGameStore.getState().reportTime)
     engine.setAbandonedVehicles(currentAbandoned)
 
     return () => {
@@ -320,8 +333,13 @@ function Game({ needsRotate }) {
 
   // Sync enemy vehicles to engine
   useEffect(() => {
-    engineRef.current?.setEnemyVehicles(enemyVehicles)
+    engineRef.current?.setEnemyVehicles(enemyVehicles, useGameStore.getState().reportTime)
   }, [enemyVehicles])
+
+  // Flags over held and besieged settlements, burnt sabotaged buildings (N9)
+  useEffect(() => {
+    engineRef.current?.setSettlementStatus(settlementStatus(useGameStore.getState()))
+  }, [capturedSettlements, contestedSettlements, sabotagedBuildings])
 
   // Sync travel mode to engine when changed from store (garage/cable car)
   const storeTravelMode = useGameStore(s => s.player.travelMode)
@@ -394,7 +412,13 @@ function Game({ needsRotate }) {
     setProfileAllyId(id)
   }
 
+  // Where the enemy vehicles are in the 3D world, for the minimap (N14)
+  function getEnemyPositions() {
+    return engineRef.current?.enemyPositions?.() ?? []
+  }
+
   function handleSnipe({ buildingType, x, z }) {
+    if (!canEnterAction()) return   // not once the watch has run out (I3)
     const height = 8
     const range  = buildingType === 'church' ? 600 : 300
     engineRef.current?.enterSnipeMode(x, z, height, range)
@@ -586,7 +610,7 @@ function Game({ needsRotate }) {
       {uiMode === 'strategy' && <StrategyMap onBack={() => setUiMode('hub')} />}
 
       {/* HUD — only in action mode and not sniping */}
-      {uiMode === 'action' && !snipeState && <HUD terrainDebug={terrainDebug} showDebug={showDebug} inCombat={inCombat} enemyBearing={enemyBearing} />}
+      {uiMode === 'action' && !snipeState && <HUD terrainDebug={terrainDebug} showDebug={showDebug} inCombat={inCombat} enemyBearing={enemyBearing} getEnemyPositions={getEnemyPositions} />}
 
       {/* Mobile speed controls — hidden in snipe mode (GunSight has its own buttons) */}
       {uiMode === 'action' && !snipeState && (
