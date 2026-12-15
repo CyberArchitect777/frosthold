@@ -166,7 +166,7 @@ export function StrategyMap({ onBack }) {
         ctx.fillStyle = fill
         ctx.fill()
 
-        // Siege progress, e.g. "3/6"
+        // Siege progress, e.g. "1/2"
         const siege = contestedSettlements.find(cs => cs.id === s.id)
         if (siege) {
           ctx.fillStyle = '#e67e22'

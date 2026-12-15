@@ -65,14 +65,15 @@ function nearest(items, pos) {
   return best
 }
 
-// Enemy invasion pace (G8). Target: an unopposed enemy wins in about 15 days.
+// Enemy invasion pace (G8). An unopposed enemy wins in about 6 days (5–7; was about 15 before sieges
+// were cut to 2 syncs, owner 2026-12-15).
 // Provisional values — see decisions.md and plans/g8-enemy-pace.md.
 const ENEMY_MOVE        = 200 // m per sync
 const ENEMY_START       = 4   // vehicles at the invasion point when the game starts
 const ENEMY_GROW_SYNCS  = 24  // the enemy's target force grows by 1 every 24 syncs (2 days)
 const ENEMY_CAP         = 10  // most vehicles at once (target force and factory clones)
-const SIEGE_SYNCS       = 6   // syncs a vehicle must besiege a settlement to capture it
-const SIEGE_SYNCS_MINE  = 12  // ... a settlement with a heat mine
+const SIEGE_SYNCS       = 2   // syncs a vehicle must besiege a settlement to capture it (was 6)
+const SIEGE_SYNCS_MINE  = 2   // ... a settlement with a heat mine (was 12)
 const MINE_LOST_DAYS    = 1   // collapse day pushed back per heat mine lost
 const MINE_LOST_MORALE  = 5   // enemy morale gained per heat mine lost
 const SIEGE_BROKEN_DAYS = 1   // collapse day pulled forward by destroying a besieging vehicle
