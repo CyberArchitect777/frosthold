@@ -65,6 +65,23 @@ function nearest(items, pos) {
   return best
 }
 
+// Vehicles left in the field. One that has run dry can't be refuelled out there, so it's gone for good
+// (owner, 2026-12-22). Older saves can have a vehicle with no fuel recorded: that one stays.
+const notEmpty = v => v.fuel === undefined || v.fuel > 0
+// Leave the active character's vehicle where it is. An empty one is lost, and the garage or hangar it came
+// from has none left (lostVehicles); the rest of the island's still have theirs.
+function leaveVehicle(s) {
+  const p = s.player
+  const left = { id: `v_${Date.now()}`, type: p.vehicle, x: p.position.x, z: p.position.z, fuel: p.fuel, from: p.vehicleFrom ?? null }
+  if (notEmpty(left)) return { abandonedVehicles: [...s.abandonedVehicles, left] }
+  return left.from ? { lostVehicles: [...new Set([...s.lostVehicles, stationKey(left.from, left.type)])] } : {}
+}
+
+// Key for lostVehicles: this settlement's garage (snowcat) or hangar (paramotor) has no vehicle left
+export function stationKey(settlementId, vehicle) {
+  return `${settlementId}:${vehicle}`
+}
+
 // Enemy invasion pace (G8). An unopposed enemy wins in about 6 days (5–7; was about 15 before sieges
 // were cut to 2 syncs, owner 2026-12-15).
 // Provisional values — see decisions.md and plans/g8-enemy-pace.md.
@@ -189,7 +206,8 @@ export const useGameStore = create(
   invasionPoint: null, // { x, z } — coastline point where enemy forces land
   recruitedAllies: [],    // ids of everyone who has joined the team (starting character included)
   sabotagedBuildings: [], // ["settlementId:buildingType", ...]
-  abandonedVehicles: [],      // { id, type, x, z }[]
+  abandonedVehicles: [],      // { id, type, x, z, fuel, from }[] — from: the settlement it was taken from
+  lostVehicles: [],           // stationKey()s of garages and hangars whose vehicle ran out of fuel, for good
 
   // Mission
   enemyMorale: 100,       // 100–0; reaching 0 = occupation collapses = win
@@ -263,6 +281,7 @@ export const useGameStore = create(
       recruitedAllies: [startChar.id],
       sabotagedBuildings: [],
       abandonedVehicles: [],
+      lostVehicles: [],
       enemyVehicles: Array.from({ length: ENEMY_START }, (_, i) => spawnEnemy(invasionPoint, i)),
       capturedSettlements: [],
       contestedSettlements: [],
@@ -288,8 +307,9 @@ export const useGameStore = create(
     initTerrain(savedState.worldSeed)
     set({
       // Older save files don't have these
-      usedSupplies: [], periodStats: { ...NO_STATS }, situationReport: null,
+      usedSupplies: [], periodStats: { ...NO_STATS }, situationReport: null, lostVehicles: [],
       ...savedState,
+      abandonedVehicles: (savedState.abandonedVehicles ?? []).filter(notEmpty),
       gamePhase: gameResult({ ...get(), ...savedState }) ?? 'playing',
       uiMode: 'hub',
       isPaused: false,
@@ -335,9 +355,7 @@ export const useGameStore = create(
     set(s => {
       const me = s.player
       const pos = me.position
-      const abandoned = me.vehicle
-        ? [...s.abandonedVehicles, { id: `v_${Date.now()}`, type: me.vehicle, x: pos.x, z: pos.z }]
-        : s.abandonedVehicles
+      const left = me.vehicle ? leaveVehicle(s) : {}
 
       const held = se => s.capturedSettlements.includes(se.id)
       const enemyNear = s.enemyVehicles.some(v => Math.hypot(v.x - pos.x, v.z - pos.z) <= CAPTURE_RADIUS)
@@ -378,7 +396,7 @@ export const useGameStore = create(
         allies,
         player: down,
         activeAllyId: null,
-        abandonedVehicles: abandoned,
+        ...left,
         downReport: { name: me.name, outcome },
         uiMode: 'hub',
         gamePhase: anyoneLeft ? s.gamePhase : 'lost',
@@ -516,26 +534,28 @@ export const useGameStore = create(
     }))
   },
 
-  // Returns false if the team's snowcat is already taken
-  acquireSnowcat() {
+  // Returns false if the team's snowcat is already taken, or this garage's was lost
+  acquireSnowcat(settlementId = null) {
     const s = get()
-    if (vehicleHolder(s, 'snowcat')) return false
+    if (vehicleHolder(s, 'snowcat') || s.lostVehicles.includes(stationKey(settlementId, 'snowcat'))) return false
     set(s => ({
-      player: { ...s.player, travelMode: 'snowcat', fuel: 100, vehicle: 'snowcat' },
+      player: { ...s.player, travelMode: 'snowcat', fuel: 100, vehicle: 'snowcat', vehicleFrom: settlementId },
     }))
     return true
   },
 
   // Take off from a hangar, refuelled. Returns false if another character has the paramotor;
-  // the character already holding it can relaunch (I30).
-  ascendCableCar() {
+  // the character already holding it can relaunch (I30), from any hangar. Also false if this hangar's was lost.
+  ascendCableCar(settlementId = null) {
     const s = get()
     const holder = vehicleHolder(s, 'paramotor')
     if (holder && holder.id !== s.activeAllyId) return false
+    if (!holder && s.lostVehicles.includes(stationKey(settlementId, 'paramotor'))) return false
     // A snowcat is left behind at the hangar rather than lost
     if (s.player.vehicle === 'snowcat') s.abandonVehicle()
     set(s => ({
-      player: { ...s.player, travelMode: 'paramotor', vehicle: 'paramotor', fuel: 100 },
+      player: { ...s.player, travelMode: 'paramotor', vehicle: 'paramotor', fuel: 100,
+        vehicleFrom: holder ? s.player.vehicleFrom : settlementId },
     }))
     return true
   },
@@ -629,10 +649,9 @@ export const useGameStore = create(
       const type = s.player.vehicle
       // No vehicle to leave, but never stay in a vehicle mode without one
       if (!type) return s.player.travelMode === 'ski' ? {} : { player: { ...s.player, travelMode: 'ski' } }
-      // The vehicle keeps its own fuel for whoever collects it (I40)
-      const abandoned = { id: `v_${Date.now()}`, type, x: s.player.position.x, z: s.player.position.z, fuel: s.player.fuel }
       return {
-        abandonedVehicles: [...s.abandonedVehicles, abandoned],
+        // The vehicle keeps its own fuel for whoever collects it (I40); an empty one is lost
+        ...leaveVehicle(s),
         player: { ...s.player, vehicle: null, travelMode: 'ski' },
       }
     })
@@ -646,7 +665,7 @@ export const useGameStore = create(
       return {
         abandonedVehicles: s.abandonedVehicles.filter(av => av.id !== vehicleId),
         // Older saves have no fuel on the record: a snowcat came with 50, a paramotor with the collector's
-        player: { ...s.player, vehicle: v.type, travelMode: v.type, fuel: v.fuel ?? (v.type === 'snowcat' ? 50 : s.player.fuel) },
+        player: { ...s.player, vehicle: v.type, travelMode: v.type, vehicleFrom: v.from ?? null, fuel: v.fuel ?? (v.type === 'snowcat' ? 50 : s.player.fuel) },
       }
     })
   },
@@ -901,6 +920,7 @@ export const useGameStore = create(
       recruitedAllies: [],
       sabotagedBuildings: [],
       abandonedVehicles: [],
+      lostVehicles: [],
       gamePhase: 'loading',
       currentDay: 1,
       totalTime: 0,
@@ -931,6 +951,10 @@ export const useGameStore = create(
       // Older saves aren't converted; they're dropped.
       version: 3,
       migrate: () => ({}),
+      merge: (saved, current) => ({
+        ...current, ...saved,
+        abandonedVehicles: (saved?.abandonedVehicles ?? current.abandonedVehicles).filter(notEmpty),
+      }),
       partialize: (s) => ({
         worldSeed:            s.worldSeed,
         reportTime:           s.reportTime,
@@ -941,6 +965,7 @@ export const useGameStore = create(
         recruitedAllies:      s.recruitedAllies,
         sabotagedBuildings:   s.sabotagedBuildings,
         abandonedVehicles:    s.abandonedVehicles,
+        lostVehicles:         s.lostVehicles,
         enemyVehicles:        s.enemyVehicles,
         capturedSettlements:  s.capturedSettlements,
         contestedSettlements: s.contestedSettlements,

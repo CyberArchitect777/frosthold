@@ -92,6 +92,7 @@ function Game({ needsRotate }) {
   const activeWeapon          = useGameStore(s => s.player.activeWeapon)
 
   const [retreatFlash, setRetreatFlash] = useState(false)
+  const [fuelFlash, setFuelFlash] = useState(null)   // the vehicle just lost to an empty tank
   const [leaveBlocked, setLeaveBlocked] = useState(null) // why the 3D view can't be left: 'LAND FIRST' or in combat
   const [nearSettlement, setNearSettlement] = useState(null)
   const [gyroEnabled, setGyroEnabled] = useState(true)
@@ -240,7 +241,10 @@ function Game({ needsRotate }) {
         drainFuel(fuelDrain)
         const { player: p } = useGameStore.getState()
         if (p.fuel <= 0 && (p.travelMode === 'snowcat' || p.travelMode === 'paramotor')) {
-          abandonVehicle()
+          const lost = p.travelMode
+          abandonVehicle()   // empty, so it's gone rather than left behind
+          setFuelFlash(lost)
+          setTimeout(() => setFuelFlash(null), 3000)
         }
       }
       if (landingDamage > 0) takeDamage(landingDamage)
@@ -521,7 +525,7 @@ function Game({ needsRotate }) {
       worldSeed: s.worldSeed, reportTime: s.reportTime,
       player: s.player, allies: s.allies, settlements: s.settlements,
       invasionPoint: s.invasionPoint, recruitedAllies: s.recruitedAllies,
-      sabotagedBuildings: s.sabotagedBuildings, abandonedVehicles: s.abandonedVehicles,
+      sabotagedBuildings: s.sabotagedBuildings, abandonedVehicles: s.abandonedVehicles, lostVehicles: s.lostVehicles,
       enemyVehicles: s.enemyVehicles,
       capturedSettlements: s.capturedSettlements, contestedSettlements: s.contestedSettlements,
       minesAtDayStart: s.minesAtDayStart,
@@ -657,6 +661,20 @@ function Game({ needsRotate }) {
           borderRadius: 4, zIndex: 150,
         }}>
           RETREATED SUCCESSFULLY
+        </div>
+      )}
+
+      {/* Out of fuel: below the retreat and combat notices, which can show at the same time */}
+      {uiMode === 'action' && !snipeState && fuelFlash && (
+        <div style={{
+          position: 'fixed', top: 84, left: '50%', transform: 'translateX(-50%)',
+          background: 'rgba(60,40,10,0.9)',
+          border: '1px solid rgba(230,176,32,0.7)',
+          color: '#e6b020', fontFamily: 'Courier New, monospace',
+          fontSize: 11, letterSpacing: 3, padding: '4px 14px',
+          borderRadius: 4, zIndex: 150,
+        }}>
+          OUT OF FUEL — {fuelFlash.toUpperCase()} LOST
         </div>
       )}
 

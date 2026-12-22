@@ -32,6 +32,7 @@ const SIEGE_NEAR     = 40   // m — a vehicle this close to a settlement centre
 const SIEGE_STANDOFF = 70   // m from the settlement centre
 const PATROL_RADIUS  = 20   // m
 const PATROL_SPEED   = 3    // m/s
+const SHORE_HEIGHT   = 0.5  // m — enemy vehicles stay on ground higher than this (C14)
 const COMBAT_RANGE   = 200  // m — an enemy this close starts a fight
 // N9: flags over settlements the enemy holds or besieges, and burnt-out sabotaged buildings
 const FLAG_COLOUR = { captured: 0xb3201c, contested: 0xe07a1c }
@@ -99,9 +100,8 @@ export class GameEngine {
     this._collisionCooldown = 0
 
     // Combat state
-    this._enemyVehicleData = []     // live 3D positions [{ id, x, z, sx, sz, bx, bz, phase, heading }] (I12)
+    this._enemyVehicleData = []     // live 3D positions [{ id, x, z, sx, sz, bx, bz, angle, dir, heading }] (I12)
     this._enemyFightSpots = new Map() // id → { x, z, sx, sz }: where a vehicle ended a fight (C11)
-    this._patrolT = 0               // seconds of 3D play, drives the patrol loops
     this._settlementStatus = { captured: [], contested: [], sabotaged: [] } // N9
     this._combatActive = false
     this._combatEnemies = []        // [{ id, x, z, vx, vz, fireTimer, hits, zigPhase }]
@@ -1041,7 +1041,7 @@ export class GameEngine {
       if (old && !reset.has(v.id) && old.sx === v.x && old.sz === v.z) return old   // unchanged: keep it moving smoothly
       const spot = this._enemyFightSpots.get(v.id) ?? this._enemySpot(v)
       return { id: v.id, sx: v.x, sz: v.z, bx: spot.x, bz: spot.z, x: spot.x, z: spot.z,
-        phase: hash01(v.id) * Math.PI * 2, heading: 0 }
+        angle: this._patrolStart(v.id, spot), dir: 1, heading: 0 }
     })
 
     // Sync world enemy vehicle meshes
@@ -1094,19 +1094,28 @@ export class GameEngine {
     return { x: v.x, z: v.z }
   }
 
-  // I12: each vehicle not in a fight drives a slow loop around its spot (holding still rather than
+  // Where on its loop a vehicle starts: fixed by its id, moved round to dry land if need be
+  _patrolStart(id, spot) {
+    const a0 = hash01(id) * Math.PI * 2
+    for (let k = 0; k < 8; k++) {
+      const a = a0 + k * Math.PI / 4
+      if (sampleHeight(spot.x + Math.cos(a) * PATROL_RADIUS, spot.z + Math.sin(a) * PATROL_RADIUS) > SHORE_HEIGHT) return a
+    }
+    return a0
+  }
+
+  // I12: each vehicle not in a fight drives a slow loop around its spot (turning back rather than
   // driving into the sea), so the world's vehicles aren't parked between syncs
   _updateEnemyPatrol(dt) {
-    this._patrolT += dt
     const fighting = this._combatActive ? new Set(this._combatEnemies.map(e => e.id)) : null
     for (const v of this._enemyVehicleData) {
       if (fighting?.has(v.id)) continue
-      const a = v.phase + this._patrolT * PATROL_SPEED / PATROL_RADIUS
+      const a = v.angle + v.dir * dt * PATROL_SPEED / PATROL_RADIUS
       const x = v.bx + Math.cos(a) * PATROL_RADIUS, z = v.bz + Math.sin(a) * PATROL_RADIUS
       const h = sampleHeight(x, z)
-      if (h <= 0.5) continue
-      v.x = x; v.z = z
-      v.heading = Math.atan2(-Math.sin(a), Math.cos(a))   // along the loop, as combat headings are atan2(vx, vz)
+      if (h <= SHORE_HEIGHT && h <= sampleHeight(v.x, v.z)) { v.dir = -v.dir; continue }
+      v.angle = a; v.x = x; v.z = z
+      v.heading = Math.atan2(-Math.sin(a) * v.dir, Math.cos(a) * v.dir)   // along the loop, as combat headings are atan2(vx, vz)
       const entry = this._worldEnemyMeshes.get(v.id)
       if (entry) { entry.mesh.position.set(x, h + 0.5, z); entry.mesh.rotation.y = v.heading }
     }
@@ -1429,13 +1438,11 @@ export class GameEngine {
       // Restore world meshes — vehicles survive, and stay where the fight left them (C11: they used
       // to jump back to where they started, often close enough to start the fight again at once).
       // Their loop is centred so that it carries on from that spot.
-      const now = this._patrolT
       for (const e of this._combatEnemies) {
         const v = this._enemyVehicleData.find(v => v.id === e.id)
         if (v) {
-          const a = v.phase + now * PATROL_SPEED / PATROL_RADIUS
-          v.bx = e.x - Math.cos(a) * PATROL_RADIUS
-          v.bz = e.z - Math.sin(a) * PATROL_RADIUS
+          v.bx = e.x - Math.cos(v.angle) * PATROL_RADIUS
+          v.bz = e.z - Math.sin(v.angle) * PATROL_RADIUS
           v.x = e.x; v.z = e.z; v.heading = e.heading
           this._enemyFightSpots.set(e.id, { x: v.bx, z: v.bz, sx: v.sx, sz: v.sz })
         }
@@ -1457,6 +1464,17 @@ export class GameEngine {
     this._combatActive = false
 
     if (this.onCombatEvent) this.onCombatEvent({ type: eventType, vehicleId, destroyed: eventType === 'exit' })
+  }
+
+  // C14: enemy vehicles can't cross the sea either (as the player, I43): a step that ends in water is
+  // undone unless it climbs, sliding along the shore on whichever axis stays dry. They shoot from there.
+  _keepEnemyOutOfSea(enemy, ox, oz) {
+    const nx = enemy.x, nz = enemy.z
+    const h = sampleHeight(nx, nz)
+    if (h > SHORE_HEIGHT || h > sampleHeight(ox, oz)) return
+    if (sampleHeight(nx, oz) > SHORE_HEIGHT)      { enemy.z = oz; enemy.vz = 0 }
+    else if (sampleHeight(ox, nz) > SHORE_HEIGHT) { enemy.x = ox; enemy.vx = 0 }
+    else { enemy.x = ox; enemy.z = oz; enemy.vx = 0; enemy.vz = 0 }
   }
 
   _updateCombat(dt) {
@@ -1515,8 +1533,10 @@ export class GameEngine {
       const espd = Math.hypot(enemy.vx, enemy.vz)
       if (espd > MAX_SPEED) { enemy.vx = enemy.vx / espd * MAX_SPEED; enemy.vz = enemy.vz / espd * MAX_SPEED }
 
+      const ox = enemy.x, oz = enemy.z
       enemy.x += enemy.vx * dt
       enemy.z += enemy.vz * dt
+      this._keepEnemyOutOfSea(enemy, ox, oz)
       const eh = sampleHeight(enemy.x, enemy.z)
 
       // Smooth heading toward velocity direction — max 1.2 rad/s

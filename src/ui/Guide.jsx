@@ -76,7 +76,7 @@ export function Guide({ onBack }) {
             ['Snowcat', 'A tracked civilian vehicle providing relatively fast movement across flat terrain. A full tank of fuel allows approximately 2 minutes and 45 seconds of driving.'],
             ['Paramotor', 'Provides aerial transport at a speed of 30 km/h while maintaining its flying height. A full tank lasts approximately two minutes, providing a range of around one kilometre. You must land before leaving the 3D view.'],
           ]} />
-          <p>Vehicles can be left at any location and subsequently recovered through the relevant character's profile.</p>
+          <p>Vehicles can be left at any location and subsequently recovered through the relevant character's profile. A vehicle that runs out of fuel is lost for good, and the garage or hangar it came from will have no replacement.</p>
           <p>The resistance has access to only one snowcat and one paramotor, so consider carefully where they are left and which characters need them.</p>
         </Section>
 

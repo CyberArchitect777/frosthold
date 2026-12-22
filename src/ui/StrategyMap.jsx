@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react'
-import { useGameStore, charPosition, siegeNeed } from '../store/gameStore.js'
+import { useGameStore, charPosition, siegeNeed, vehicleHolder, supplyKey, stationKey } from '../store/gameStore.js'
 import { sampleHeight } from '../game/terrain.js'
 const ISLAND_HALF = 2500
 
@@ -18,6 +18,24 @@ function mapSquare(w, h) {
   const size = Math.min(w, h)
   return { size, ox: (w - size) / 2, oy: (h - size) / 2 }
 }
+
+// What's used up or gone at a settlement's building, or null if it's all still there
+function buildingGone(s, settlement, type) {
+  if (s.sabotagedBuildings.includes(`${settlement.id}:${type}`)) return 'destroyed'
+  if (type === 'store' || type === 'magazine') {
+    const names = s.allies.filter(a => s.recruitedAllies.includes(a.id) &&
+      s.usedSupplies.includes(supplyKey(a.id, settlement.id, type))).map(a => a.name)
+    return names.length > 0 ? `used by ${names.join(', ')} until the next sync` : null
+  }
+  const vehicle = type === 'garage' ? 'snowcat' : type === 'paramotor_hanger' ? 'paramotor' : null
+  if (vehicle && s.lostVehicles.includes(stationKey(settlement.id, vehicle))) return `empty, ${vehicle} lost`
+  const holder = vehicle && vehicleHolder(s, vehicle)
+  return holder ? `${vehicle} taken by ${holder.name}` : null
+}
+
+const TAP_PX     = 28  // a tap selects the nearest marker within this distance
+const OVERLAP_PX = 8   // markers closer together than this overlap: tapping again goes to the next one
+const DRAG_PX    = 6   // the pointer has to move this far before the map pans
 
 export function StrategyMap({ onBack }) {
   const canvasRef = useRef(null)
@@ -45,7 +63,11 @@ export function StrategyMap({ onBack }) {
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [selectedSelf, setSelectedSelf] = useState(false)
   const [selectedSettlement, setSelectedSettlement] = useState(null)
-  const tapCycleRef = useRef({ candidates: [], index: -1, wx: null, wz: null })
+  const sabotagedBuildings = useGameStore(s => s.sabotagedBuildings)
+  const usedSupplies = useGameStore(s => s.usedSupplies)
+  const lostVehicles = useGameStore(s => s.lostVehicles)
+  const lastTapRef = useRef(null)   // the marker nearest the last tap
+  const draggedRef = useRef(false)  // the press moved the map, so its click isn't a tap
   const dragRef = useRef(null)
   const pinchRef = useRef(null)
   // island cache lives at module level — see _islandCache above
@@ -130,7 +152,6 @@ export function StrategyMap({ onBack }) {
       // Draw settlements (circles; colour shows ally status)
       for (const s of settlements) {
         const { cx, cy } = worldToCanvas(s.x, s.z, canvas)
-        const isSelected = selectedSettlement?.id === s.id
         const hasHeatMine = s.buildings.includes('heat_mine')
         const r = (hasHeatMine ? 4 : 2) + (s.buildings.length - 1) * 0.5
 
@@ -151,14 +172,6 @@ export function StrategyMap({ onBack }) {
           else fill = 'rgba(39,174,96,0.85)'
         } else {
           fill = 'rgba(200,200,200,0.45)'
-        }
-
-        if (isSelected) {
-          ctx.beginPath()
-          ctx.arc(cx, cy, r + 3, 0, Math.PI * 2)
-          ctx.strokeStyle = '#f39c12'
-          ctx.lineWidth = 1.5
-          ctx.stroke()
         }
 
         ctx.beginPath()
@@ -308,6 +321,16 @@ export function StrategyMap({ onBack }) {
       teamLabel(player, plx, ply, 8, '#f39c12')
       }
 
+      // Ring round the selected settlement, over every other marker so it always shows
+      if (selectedSettlement) {
+        const { cx, cy } = worldToCanvas(selectedSettlement.x, selectedSettlement.z, canvas)
+        ctx.beginPath()
+        ctx.arc(cx, cy, 13, 0, Math.PI * 2)
+        ctx.strokeStyle = '#ffe08a'
+        ctx.lineWidth = 2.5
+        ctx.stroke()
+      }
+
       // North indicator (always in screen corner)
       ctx.fillStyle = '#e74c3c'
       ctx.font = 'bold 12px Courier New'
@@ -325,6 +348,7 @@ export function StrategyMap({ onBack }) {
   }, [player, allies, activeAllyId, recruitedAllies, settlements, worldSeed, invasionPoint, abandonedVehicles, enemyVehicles, capturedSettlements, contestedSettlements, selectedAlly, selectedSettlement, worldToCanvas, zoom, pan])
 
   function handleTap(e) {
+    if (draggedRef.current) { draggedRef.current = false; return }
     const canvas = canvasRef.current
     if (!canvas) return
 
@@ -343,40 +367,32 @@ export function StrategyMap({ onBack }) {
     const wx = ((cx0 - ox) / size) * (ISLAND_HALF * 2) - ISLAND_HALF
     const wz = ((cy0 - oy) / size) * (ISLAND_HALF * 2) - ISLAND_HALF
 
-    const TAP_RADIUS = (ISLAND_HALF * 2 / size) * 28 / zoom // 28 canvas px in world units
+    const px = ISLAND_HALF * 2 / size / zoom // one screen pixel in world units
 
-    // Collect all candidates within tap radius, sorted by distance
-    const candidates = []
-
-    const playerDist = Math.hypot(player.position.x - wx, player.position.z - wz)
-    if (playerDist < TAP_RADIUS) candidates.push({ type: 'self', dist: playerDist })
-
-    for (const s of settlements) {
-      const d = Math.hypot(s.x - wx, s.z - wz)
-      if (d < TAP_RADIUS) candidates.push({ type: 'settlement', item: s, dist: d })
-    }
-
-    candidates.sort((a, b) => a.dist - b.dist)
+    // Every marker within reach of the tap, nearest first. The character's own marker counts as a
+    // little further away, so a settlement they're standing at is picked before them.
+    const markers = settlements.map(s => ({ key: s.id, type: 'settlement', item: s, x: s.x, z: s.z, extra: 0 }))
+    if (activeAllyId) markers.push({ key: 'self', type: 'self', x: player.position.x, z: player.position.z, extra: OVERLAP_PX })
+    const dist = m => Math.hypot(m.x - wx, m.z - wz) / px
+    const candidates = markers.filter(m => dist(m) < TAP_PX).sort((a, b) => dist(a) + a.extra - dist(b) - b.extra)
 
     if (candidates.length === 0) {
       // Deselect
-      tapCycleRef.current = { candidates: [], index: -1, wx: null, wz: null }
+      lastTapRef.current = null
       setSelectedSelf(false)
       selectAlly(null)
       setSelectedSettlement(null)
       return
     }
 
-    const prev = tapCycleRef.current
-    const SAME_SPOT = TAP_RADIUS * 1.5
-    const isSameSpot = prev.wx !== null &&
-      Math.hypot(prev.wx - wx, prev.wz - wz) < SAME_SPOT &&
-      prev.candidates.length === candidates.length
-
-    const nextIndex = isSameSpot ? (prev.index + 1) % candidates.length : 0
-    tapCycleRef.current = { candidates, index: nextIndex, wx, wz }
-
-    const chosen = candidates[nextIndex]
+    // The nearest marker is selected. Tapping it again goes round the markers it overlaps, if any
+    // (this used to go round everything near the last tap, so tapping a neighbour picked the wrong one)
+    const first = candidates[0]
+    const apart = m => Math.hypot(m.x - first.x, m.z - first.z) / px
+    const stack = markers.filter(m => apart(m) < OVERLAP_PX).sort((a, b) => apart(a) + a.extra - apart(b) - b.extra)
+    const current = stack.findIndex(m => m.key === (selectedSelf ? 'self' : selectedSettlement?.id))
+    const chosen = lastTapRef.current === first.key && current >= 0 ? stack[(current + 1) % stack.length] : first
+    lastTapRef.current = first.key
     setSelectedSelf(false)
     selectAlly(null)
     setSelectedSettlement(null)
@@ -389,11 +405,15 @@ export function StrategyMap({ onBack }) {
   }
 
   function handleMouseDown(e) {
+    draggedRef.current = false
     dragRef.current = { startX: e.clientX, startY: e.clientY, startPan: { ...panRef.current } }
   }
 
   function handleMouseMove(e) {
     if (!dragRef.current) return
+    if (!draggedRef.current &&
+        Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) < DRAG_PX) return
+    draggedRef.current = true
     setPan({
       x: dragRef.current.startPan.x + e.clientX - dragRef.current.startX,
       y: dragRef.current.startPan.y + e.clientY - dragRef.current.startY,
@@ -551,7 +571,7 @@ export function StrategyMap({ onBack }) {
           background: 'rgba(10,22,40,0.8)',
           border: '1px solid rgba(168,216,234,0.2)',
           borderRadius: 4, padding: '4px 8px',
-          fontSize: 9, color: '#a8d8ea',
+          fontSize: 9, color: '#a8d8ea', pointerEvents: 'none', // taps go through to the map
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span>🟡 You</span>
@@ -650,7 +670,16 @@ export function StrategyMap({ onBack }) {
             </div>
             <div style={{ color: '#ccc', marginBottom: 4 }}>
               <span style={{ color: '#888' }}>Buildings: </span>
-              {selectedSettlement.buildings.map(b => b.replace(/_/g, ' ')).join('  ·  ')}
+              {selectedSettlement.buildings.map((b, i) => {
+                const gone = buildingGone({ allies, activeAllyId, player, recruitedAllies, sabotagedBuildings, usedSupplies, lostVehicles }, selectedSettlement, b)
+                return (
+                  <span key={i}>
+                    {i > 0 && '  ·  '}
+                    <span style={gone ? { color: '#777', textDecoration: 'line-through' } : undefined}>{b.replace(/_/g, ' ')}</span>
+                    {gone && <span style={{ color: '#e0a050' }}> ({gone})</span>}
+                  </span>
+                )
+              })}
             </div>
             {(() => {
               const siege = contestedSettlements.find(cs => cs.id === selectedSettlement.id)
