@@ -58,6 +58,7 @@ function Game({ needsRotate }) {
   const uiMode = useGameStore(s => s.uiMode)
   const isPaused = useGameStore(s => s.isPaused)
   const worldSeed = useGameStore(s => s.worldSeed)
+  const terrainType = useGameStore(s => s.terrainType)
   const selectedAlly = useGameStore(s => s.selectedAlly)
   const activeAllyId = useGameStore(s => s.activeAllyId)
 
@@ -177,7 +178,7 @@ function Game({ needsRotate }) {
     getAudio().init()
 
     const { player } = useGameStore.getState()
-    const engine = new GameEngine(canvas, worldSeed, tier, { x: player.position.x, z: player.position.z }, audioRef.current)
+    const engine = new GameEngine(canvas, worldSeed, tier, { x: player.position.x, z: player.position.z }, audioRef.current, terrainType)
     engineRef.current = engine
     engine.setViewWidth(useSettings.getState().fov)
 
@@ -292,7 +293,7 @@ function Game({ needsRotate }) {
       engine.dispose()
       engineRef.current = null
     }
-  }, [gamePhase, worldSeed, engineKey]) // eslint-disable-line
+  }, [gamePhase, worldSeed, terrainType, engineKey]) // eslint-disable-line
 
   // Pause engine whenever not in action mode
   useEffect(() => {
@@ -522,7 +523,7 @@ function Game({ needsRotate }) {
     const s = useGameStore.getState()
     const data = {
       saveVersion: 3,
-      worldSeed: s.worldSeed, reportTime: s.reportTime,
+      worldSeed: s.worldSeed, terrainType: s.terrainType, reportTime: s.reportTime,
       player: s.player, allies: s.allies, settlements: s.settlements,
       invasionPoint: s.invasionPoint, recruitedAllies: s.recruitedAllies,
       sabotagedBuildings: s.sabotagedBuildings, abandonedVehicles: s.abandonedVehicles, lostVehicles: s.lostVehicles,

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { generateAllies, generatePlayerCharacter } from '../world/allies.js'
 import { initTerrain, findInvasionPoint } from '../game/terrain.js'
+import { useSettings } from './settingsStore.js'
 
 const INITIAL_SEED = Math.floor(Math.random() * 100000)
 const INITIAL_PLAYER_CHAR = generatePlayerCharacter(INITIAL_SEED)
@@ -180,6 +181,7 @@ export const useGameStore = create(
     (set, get) => ({
   // World
   worldSeed: INITIAL_SEED,
+  terrainType: 'flat', // 'flat' | 'mountains': set by newGame from the options, then fixed for this game
   reportTime: 840, // team sync clock: minutes since midnight (14:00); fires every 120 min
 
   // Player
@@ -246,7 +248,7 @@ export const useGameStore = create(
   initWorld() {
     const seed = get().worldSeed
     // Seed terrain noise before any height sampling (settlements, invasion point)
-    initTerrain(seed)
+    initTerrain(seed, get().terrainType)
     const { playerChar, allies, settlements } = generateAllies(seed)
     const invasionPoint = findInvasionPoint(seed)
     const startX = invasionPoint.x * 0.5
@@ -297,17 +299,17 @@ export const useGameStore = create(
 
   continueGame() {
     // Re-seed terrain (lives outside Zustand, not persisted)
-    initTerrain(get().worldSeed)
+    initTerrain(get().worldSeed, get().terrainType)
     const gamePhase = gameResult(get()) ?? 'playing'
     set({ gamePhase, uiMode: 'hub', isPaused: false, inCombat: false, pendingSync: false })
   },
 
   loadGame(savedState) {
     // Re-seed terrain with the loaded world seed
-    initTerrain(savedState.worldSeed)
+    initTerrain(savedState.worldSeed, savedState.terrainType)
     set({
       // Older save files don't have these
-      usedSupplies: [], periodStats: { ...NO_STATS }, situationReport: null, lostVehicles: [],
+      usedSupplies: [], periodStats: { ...NO_STATS }, situationReport: null, lostVehicles: [], terrainType: 'flat',
       ...savedState,
       abandonedVehicles: (savedState.abandonedVehicles ?? []).filter(notEmpty),
       gamePhase: gameResult({ ...get(), ...savedState }) ?? 'playing',
@@ -900,6 +902,7 @@ export const useGameStore = create(
     const pc = generatePlayerCharacter(newSeed)
     set({
       worldSeed: newSeed,
+      terrainType: useSettings.getState().terrain,
       reportTime: 840,
       player: {
         name: pc.name,
@@ -957,6 +960,7 @@ export const useGameStore = create(
       }),
       partialize: (s) => ({
         worldSeed:            s.worldSeed,
+        terrainType:          s.terrainType,
         reportTime:           s.reportTime,
         player:               s.player, // missiles & dynamite live inside player
         allies:               s.allies,

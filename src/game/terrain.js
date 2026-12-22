@@ -1,8 +1,16 @@
 import { noise2D, initNoise } from '../utils/noise.js'
 
-export function initTerrain(seed) {
+// 'flat': gentle dunes, up to about 9 m (the original island). 'mountains' (experimental, owner
+// 2026-12-22): the same island and coast with mountain ranges added inland. Chosen on the Options
+// screen for new games and fixed for a game's lifetime, because everything in it sits on this ground.
+let mountains = false
+
+export function initTerrain(seed, type = 'flat') {
   initNoise(seed)
+  mountains = type === 'mountains'
 }
+
+export function isMountainous() { return mountains }
 
 /**
  * Find the coastline point where the enemy invades.
@@ -81,5 +89,25 @@ export function sampleHeight(worldX, worldZ) {
   // Coastal fade: blend from raw inland to -4 m at the waterline so ocean is visible.
   // fade=1 at mask≥0.25 (fully inland), fade=0 at mask=0 (coast) → height = -4 m there.
   const fade = Math.min(1, mask * 4)
-  return raw * fade - 4.0 * (1 - fade)
+  const h = raw * fade - 4.0 * (1 - fade)
+  return mountains ? h + mountainHeight(worldX, worldZ, mask) : h
+}
+
+const smooth = (a, b, v) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
+// Metres added to the dunes in mountainous terrain: ridges inside large patches of high ground,
+// with open valleys between them (where the settlements are) and nothing near the coast
+const PEAK = 150
+function mountainHeight(x, z, mask) {
+  const inland = smooth(0.2, 0.5, mask)
+  if (inland === 0) return 0
+  const range = smooth(-0.35, 0.55, noise2D(x * 0.0008 + 31.7, z * 0.0008 - 12.4))
+  if (range === 0) return 0
+  const n = noise2D(x * 0.0012 - 7.3, z * 0.0012 + 19.1)
+  const ridge = 1 - Math.sqrt(n * n + 0.006)   // highest along lines, with slightly rounded crests
+  const crags = noise2D(x * 0.005 + 3.9, z * 0.005 + 8.2) * 0.06
+  return Math.max(0, PEAK * inland * range * (ridge * ridge + crags))
 }

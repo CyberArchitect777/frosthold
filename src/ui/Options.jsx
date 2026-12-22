@@ -9,6 +9,8 @@ export function Options({ audio, onBack }) {
   const setSoundStyle = useSettings(s => s.setSoundStyle)
   const fov           = useSettings(s => s.fov)
   const setFov        = useSettings(s => s.setFov)
+  const terrain       = useSettings(s => s.terrain)
+  const setTerrain    = useSettings(s => s.setTerrain)
   const [testMsg, setTestMsg] = useState(null)
 
   async function test(kind) {
@@ -78,6 +80,19 @@ export function Options({ audio, onBack }) {
               fontSize: 10, fontFamily: 'Courier New, monospace', letterSpacing: 2,
             }}>RESET TO {FOV_DEFAULT}°</button>
           )}
+        </div>
+
+        <div style={SECTION}>
+          <div style={{ fontSize: 10, letterSpacing: 3, color: '#7aaccc', fontWeight: 'bold', marginBottom: 8 }}>TERRAIN</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <Choice selected={terrain === 'flat'} onClick={() => setTerrain('flat')}
+              title="FLAT" text="Gentle snow dunes across the whole island." />
+            <Choice selected={terrain === 'mountains'} onClick={() => setTerrain('mountains')}
+              title="MOUNTAINOUS (EXPERIMENTAL)" text="Mountain ranges up to about 150 metres high, with valleys between them." />
+          </div>
+          <div style={{ fontSize: 11, marginTop: 8 }}>
+            Used when you start a new game. A game already in progress keeps the terrain it began with.
+          </div>
         </div>
 
         <button onClick={onBack} style={{

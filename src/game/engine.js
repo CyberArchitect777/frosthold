@@ -7,13 +7,14 @@ import { initTerrain, sampleHeight } from './terrain.js'
 // landscape phone (about 2.2:1) gave about 126 degrees across, which looks like a fish-eye lens.
 // So the view is set by how many degrees it shows ACROSS (the player's field-of-view option, see
 // store/settingsStore.js), and never more than 85 degrees top to bottom.
-const DEFAULT_H_FOV = 110, MAX_V_FOV = 85
+const DEFAULT_H_FOV = 90, MAX_V_FOV = 85
 function fovFor(aspect, hFov = DEFAULT_H_FOV) {
   const v = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(hFov / 2)) / aspect)
   return Math.min(MAX_V_FOV, THREE.MathUtils.radToDeg(v))
 }
 
 const CHUNK_SIZE = 500  // metres per terrain chunk
+const MOUNTAIN_FOG = 0.0022  // thinner than the flat island's 0.0036, so the mountains can be seen
 const TREE_CELL  = 4    // metres per grid square for tree collision lookups
 const SETTLEMENT_VIEW_DIST = 700 // m — settlements further away are hidden (P4)
 const BUILDING_CELL = 16          // m — grid square for building collision lookups (P11)
@@ -81,9 +82,10 @@ export function detectPerformanceTier() {
 }
 
 export class GameEngine {
-  constructor(canvas, worldSeed, tier = 'high', startPosition = { x: 0, z: 22 }, audioManager = null) {
+  constructor(canvas, worldSeed, tier = 'high', startPosition = { x: 0, z: 22 }, audioManager = null, terrainType = 'flat') {
     this.canvas = canvas
     this.worldSeed = worldSeed
+    this.terrainType = terrainType
     this.tier = tier
     this.startPosition = startPosition
     this._audio = audioManager
@@ -134,7 +136,7 @@ export class GameEngine {
     const { canvas, tier } = this
 
     // Seed the procedural terrain
-    initTerrain(this.worldSeed)
+    initTerrain(this.worldSeed, this.terrainType)
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({
@@ -165,6 +167,7 @@ export class GameEngine {
 
     // Weather
     this.weather = new WeatherSystem(this.scene, tier)
+    if (this.terrainType === 'mountains') this.scene.fog.density = MOUNTAIN_FOG
 
     // Player
     this.player = new PlayerController(this.camera)
@@ -174,6 +177,8 @@ export class GameEngine {
 
     // Water plane at sea level — covers all ocean areas
     this._buildWater()
+
+    if (this.terrainType === 'mountains') this._buildBackdrop()
 
     // Trees across the island
     this._buildTrees()
@@ -237,6 +242,39 @@ export class GameEngine {
     const mesh = new THREE.Mesh(geo, mat)
     mesh.position.y = 0.05
     this.scene.add(mesh)
+  }
+
+  // Mountainous terrain: the whole island as one coarse mesh, so far mountains show beyond the detailed
+  // chunks (they'd be missing, with their trees in mid-air). It's cut away where chunks are loaded.
+  _buildBackdrop() {
+    const SIZE = 3500, SEGS = 175   // 20 m squares
+    const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEGS, SEGS)
+    geo.rotateX(-Math.PI / 2)
+    const pos = geo.attributes.position
+    for (let i = 0; i < pos.count; i++) pos.setY(i, sampleHeight(pos.getX(i), pos.getZ(i)))
+    geo.computeVertexNormals()
+    const mat = new THREE.MeshLambertMaterial({
+      color: new THREE.Color(0.92, 0.96, 1.0),
+      emissive: new THREE.Color(0.0, 0.02, 0.05),
+    })
+    this._backdropHole = { value: new THREE.Vector3() }   // centre x, z and half-width of the loaded square
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.uHole = this._backdropHole
+      shader.vertexShader = 'varying vec2 vGround;\n' + shader.vertexShader
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position.xz;')
+      shader.fragmentShader = 'varying vec2 vGround;\nuniform vec3 uHole;\n' + shader.fragmentShader
+        .replace('#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\nvec2 fromHole = abs(vGround - uHole.xy);\nif (max(fromHole.x, fromHole.y) < uHole.z) discard;')
+    }
+    this._backdrop = new THREE.Mesh(geo, mat)
+    this.scene.add(this._backdrop)
+  }
+
+  // The 5×5 chunks once they're all built; until then only the 3×3 that are always there
+  _cutBackdrop() {
+    if (!this._backdropHole) return
+    const [cx, cz] = this._lastChunkKey.split(',').map(Number)
+    this._backdropHole.value.set(cx * CHUNK_SIZE, cz * CHUNK_SIZE, CHUNK_SIZE * (this._chunkQueue.length > 0 ? 1.5 : 2.5))
   }
 
   _buildTrees() {
@@ -539,13 +577,15 @@ export class GameEngine {
 
     this._rebuildTerrain(playerState.position.x, playerState.position.z)
     this._buildQueuedChunk()
+    this._cutBackdrop()
     this._cullSettlements()
 
     // Keep shadow camera centred on player
     if (this.sun) {
       this.sun.position.set(
         playerState.position.x + 11,
-        9,
+        // On the mountains the light has to climb with the player
+        this.terrainType === 'mountains' ? playerState.position.y + 6 : 9,
         playerState.position.z + 6
       )
       this.sun.target.position.copy(playerState.position)
@@ -1659,6 +1699,8 @@ export class GameEngine {
     this._chunks.clear()
 
     this._disposeSettlements()
+    this._backdrop?.geometry.dispose()
+    this._backdrop?.material.dispose()
 
     if (this._treeMeshes) {
       for (const m of this._treeMeshes) { this.scene.remove(m); m.geometry.dispose() }

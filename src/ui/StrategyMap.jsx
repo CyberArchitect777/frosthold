@@ -8,6 +8,7 @@ const ISLAND_HALF = 2500
 // expensive sampleHeight loop only runs once per world seed, not on every map open.
 let _islandCache = null
 let _islandCacheSeed = null
+let _islandCacheTerrain = null
 let _islandCacheW = 0
 let _islandCacheH = 0
 
@@ -53,6 +54,7 @@ export function StrategyMap({ onBack }) {
   const capturedSettlements = useGameStore(s => s.capturedSettlements)
   const contestedSettlements = useGameStore(s => s.contestedSettlements)
   const worldSeed    = useGameStore(s => s.worldSeed)
+  const terrainType  = useGameStore(s => s.terrainType)
   const activeAllyId = useGameStore(s => s.activeAllyId)
   const recruitedAllies = useGameStore(s => s.recruitedAllies)
   const selectAlly = useGameStore(s => s.selectAlly)
@@ -112,7 +114,7 @@ export function StrategyMap({ onBack }) {
       ctx.clearRect(0, 0, w, h)
 
       // Island background — build once per seed/size; reuse on every subsequent draw and remount.
-      if (!_islandCache || _islandCacheSeed !== worldSeed || _islandCacheW !== w || _islandCacheH !== h) {
+      if (!_islandCache || _islandCacheSeed !== worldSeed || _islandCacheTerrain !== terrainType || _islandCacheW !== w || _islandCacheH !== h) {
         const island = document.createElement('canvas')
         island.width = w
         island.height = h
@@ -120,17 +122,20 @@ export function StrategyMap({ onBack }) {
         ic.fillStyle = '#081420'      // ocean
         ic.fillRect(0, 0, w, h)
         const STEP = 5               // px per sample — ~5 world-km resolution
-        ic.fillStyle = '#1a2e1a'     // land
         const { size, ox, oy } = mapSquare(w, h)
         for (let py = 0; py < size; py += STEP) {
           for (let px = 0; px < size; px += STEP) {
             const wx = (px / size) * (ISLAND_HALF * 2) - ISLAND_HALF
             const wz = (py / size) * (ISLAND_HALF * 2) - ISLAND_HALF
-            if (sampleHeight(wx, wz) > 0) ic.fillRect(ox + px, oy + py, STEP + 1, STEP + 1)
+            const height = sampleHeight(wx, wz)
+            // Paler with height (only the mountains are high enough)
+            if (height > 0) ic.fillStyle = height > 80 ? '#7d8c90' : height > 45 ? '#56676a' : height > 18 ? '#34483e' : '#1a2e1a'
+            if (height > 0) ic.fillRect(ox + px, oy + py, STEP + 1, STEP + 1)
           }
         }
         _islandCache = island
         _islandCacheSeed = worldSeed
+        _islandCacheTerrain = terrainType
         _islandCacheW = w
         _islandCacheH = h
       }
@@ -345,7 +350,7 @@ export function StrategyMap({ onBack }) {
     }
 
     draw()
-  }, [player, allies, activeAllyId, recruitedAllies, settlements, worldSeed, invasionPoint, abandonedVehicles, enemyVehicles, capturedSettlements, contestedSettlements, selectedAlly, selectedSettlement, worldToCanvas, zoom, pan])
+  }, [player, allies, activeAllyId, recruitedAllies, settlements, worldSeed, terrainType, invasionPoint, abandonedVehicles, enemyVehicles, capturedSettlements, contestedSettlements, selectedAlly, selectedSettlement, worldToCanvas, zoom, pan])
 
   function handleTap(e) {
     if (draggedRef.current) { draggedRef.current = false; return }

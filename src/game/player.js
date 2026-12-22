@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { sampleHeight } from './terrain.js'
+import { sampleHeight, isMountainous } from './terrain.js'
 
 // Physics constants (1 unit = 1 metre)
 const SKI_GRAVITY      = 6
@@ -19,6 +19,10 @@ const PARAMOTOR_SINK       = 3.0    // m/s down while descending
 const PARAMOTOR_FLARE      = 1.2    // m/s — most sink rate in the last few metres, for a soft landing
 const PARAMOTOR_TAKEOFF    = 2.0    // s of automatic climb after take-off
 const COLLISION_RADIUS    = 0.5
+
+// Extra braking (m/s²) that cancels the pull of a long mountain slope, so you can always stop.
+// Not on the flat island, whose dunes are too short to need it.
+const brakeHold = (slope, gravity) => isMountainous() ? Math.max(0, slope) * gravity : 0
 
 export class PlayerController {
   constructor(camera) {
@@ -203,7 +207,7 @@ export class PlayerController {
         // Bleed all speed as fast as physics allows
         const fwdSpeedNow = this.velocity.dot(forwardDir)
         if (fwdSpeedNow > 0) {
-          this.velocity.addScaledVector(forwardDir, -Math.min(fwdSpeedNow, 2 * dt))
+          this.velocity.addScaledVector(forwardDir, -Math.min(fwdSpeedNow, (2 + brakeHold(slope, SKI_GRAVITY)) * dt))
         }
         if (this.velocity.length() < 0.1) {
           this.velocity.set(0, 0, 0)
@@ -271,7 +275,7 @@ export class PlayerController {
 
       if (this._braking) {
         const fwdSpeed = this.velocity.dot(forwardDir)
-        if (fwdSpeed > 0) this.velocity.addScaledVector(forwardDir, -Math.min(fwdSpeed, 3 * dt))
+        if (fwdSpeed > 0) this.velocity.addScaledVector(forwardDir, -Math.min(fwdSpeed, (3 + brakeHold(slope, SNOWCAT_GRAVITY)) * dt))
         if (this.velocity.length() < 0.1) {
           this.velocity.set(0, 0, 0); this._skiingActive = false; this._braking = false
         }
