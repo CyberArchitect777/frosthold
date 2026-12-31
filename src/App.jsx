@@ -6,6 +6,7 @@ import { isTouchDevice, isIOS, lockLandscape } from './hooks/landscapeLock.js'
 import { GameEngine, detectPerformanceTier } from './game/engine.js'
 import { AudioManager } from './game/audio.js'
 import { HUD } from './ui/HUD.jsx'
+import { FpsCounter } from './ui/FpsCounter.jsx'
 import { StrategyMap } from './ui/StrategyMap.jsx'
 import { AllyPanel } from './ui/AllyPanel.jsx'
 import { AllyProfile } from './ui/AllyProfile.jsx'
@@ -101,6 +102,7 @@ function Game({ needsRotate }) {
   const [engineKey, setEngineKey] = useState(0)  // bumped to rebuild the engine on a fresh canvas
   const fov = useSettings(s => s.fov)               // field of view (Options screen), applied live
   useEffect(() => { engineRef.current?.setViewWidth(fov) }, [fov])
+  const showFps = useSettings(s => s.showFps)
   const [showDebug, setShowDebug] = useState(false)
   const showDebugRef = useRef(false)  // read by the per-frame engine bridge
   const [enemyBearing, setEnemyBearing] = useState(null)
@@ -706,6 +708,8 @@ function Game({ needsRotate }) {
         </div>
       )}
 
+      {uiMode === 'action' && showFps && <FpsCounter engineRef={engineRef} sniping={!!snipeState} />}
+
       {/* Debug toggle */}
       {uiMode === 'action' && (
         <button
@@ -765,10 +769,10 @@ function Game({ needsRotate }) {
         >CAL</button>
       )}
 
-      {/* Strategy / Enter button */}
-      {uiMode === 'action' && (
+      {/* Strategy / Enter button. The sniper view has its own EXIT, and its cover gauge goes here */}
+      {uiMode === 'action' && !snipeState && (
         <button
-          onClick={() => snipeState ? handleExitSnipe() : leaveAction()}
+          onClick={leaveAction}
           style={{
             position: 'fixed', top: safeTop(12), right: safeRight(12),
             background: nearSettlement ? 'rgba(40,80,40,0.9)' : 'rgba(10,22,40,0.8)',
@@ -1347,7 +1351,7 @@ function GunSight({ snipeState, snipeFlash, activeWeapon, onFire, onExit, onSwit
 
       {/* Cover HP — top right */}
       <div style={{
-        position: 'absolute', top: 14, right: 16,
+        position: 'absolute', top: safeTop(14), right: safeRight(16),
         fontFamily: 'Courier New, monospace',
         fontSize: 10, letterSpacing: 1,
         color: snipeState.coverHp > 2 ? '#a8d8ea' : '#e74c3c',

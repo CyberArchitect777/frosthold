@@ -187,7 +187,7 @@ export const useGameStore = create(
     (set, get) => ({
   // World
   worldSeed: INITIAL_SEED,
-  terrainType: 'flat', // 'flat' | 'mountains': set by newGame from the options, then fixed for this game
+  terrainType: 'flat', // 'flat' | 'mountains': set by newGame from the options, then fixed for this game. Saves without it are flat
   reportTime: 840, // team sync clock: minutes since midnight (14:00); fires every 120 min
 
   // Player

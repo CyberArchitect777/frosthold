@@ -94,7 +94,8 @@ export class GameEngine {
     this.isPaused = false
     this.lastTime = 0
     this.frameCount = 0
-    this.fps = 0
+    this.fps = 0          // frames drawn per second, measured over the last full second
+    this.fpsSeconds = 0   // how many of those have been measured
     this.fpsTimer = 0
 
     this._chunks = new Map()
@@ -509,15 +510,22 @@ export class GameEngine {
 
   _frame() {
     const now = performance.now()
-    const dt = Math.min((now - this.lastTime) / 1000, 0.05)
+    const elapsed = (now - this.lastTime) / 1000
+    const dt = Math.min(elapsed, 0.05)
     this.lastTime = now
 
-    this.frameCount++
-    this.fpsTimer += dt
-    if (this.fpsTimer >= 1) {
-      this.fps = this.frameCount
-      this.frameCount = 0
-      this.fpsTimer -= 1
+    // Real time, not the capped dt, or anything under 20 a second reads too high. Not while paused, nor
+    // across a gap of over 2 s (the app was in the background).
+    if (this.isPaused || elapsed > 2) {
+      this.frameCount = this.fpsTimer = 0
+    } else {
+      this.frameCount++
+      this.fpsTimer += elapsed
+      if (this.fpsTimer >= 1) {
+        this.fps = Math.round(this.frameCount / this.fpsTimer)
+        this.fpsSeconds++
+        this.frameCount = this.fpsTimer = 0
+      }
     }
 
     if (!this.isPaused) this._update(dt)

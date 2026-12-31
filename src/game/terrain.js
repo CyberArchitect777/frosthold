@@ -1,7 +1,7 @@
 import { noise2D, initNoise } from '../utils/noise.js'
 
-// 'flat': gentle dunes, up to about 9 m (the original island). 'mountains' (experimental, owner
-// 2026-12-22): the same island and coast with mountain ranges added inland. Chosen on the Options
+// 'flat': gentle dunes, up to about 9 m (the original island). 'mountains' (the default for new games
+// since 2026-12-31): the same island and coast with mountain ranges added inland. Chosen on the Options
 // screen for new games and fixed for a game's lifetime, because everything in it sits on this ground.
 let mountains = false
 

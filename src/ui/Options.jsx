@@ -11,6 +11,8 @@ export function Options({ audio, onBack }) {
   const setFov        = useSettings(s => s.setFov)
   const terrain       = useSettings(s => s.terrain)
   const setTerrain    = useSettings(s => s.setTerrain)
+  const showFps       = useSettings(s => s.showFps)
+  const setShowFps    = useSettings(s => s.setShowFps)
   const [testMsg, setTestMsg] = useState(null)
 
   async function test(kind) {
@@ -85,13 +87,23 @@ export function Options({ audio, onBack }) {
         <div style={SECTION}>
           <div style={{ fontSize: 10, letterSpacing: 3, color: '#7aaccc', fontWeight: 'bold', marginBottom: 8 }}>TERRAIN</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <Choice selected={terrain === 'mountains'} onClick={() => setTerrain('mountains')}
+              title="MOUNTAINOUS" text="Mountain ranges up to about 150 metres high, with valleys between them." />
             <Choice selected={terrain === 'flat'} onClick={() => setTerrain('flat')}
               title="FLAT" text="Gentle snow dunes across the whole island." />
-            <Choice selected={terrain === 'mountains'} onClick={() => setTerrain('mountains')}
-              title="MOUNTAINOUS (EXPERIMENTAL)" text="Mountain ranges up to about 150 metres high, with valleys between them." />
           </div>
           <div style={{ fontSize: 11, marginTop: 8 }}>
             Used when you start a new game. A game already in progress keeps the terrain it began with.
+          </div>
+        </div>
+
+        <div style={SECTION}>
+          <div style={{ fontSize: 10, letterSpacing: 3, color: '#7aaccc', fontWeight: 'bold', marginBottom: 8 }}>FRAME RATE COUNTER</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <Choice selected={!showFps} onClick={() => setShowFps(false)}
+              title="OFF" text="Nothing extra on the screen." />
+            <Choice selected={showFps} onClick={() => setShowFps(true)}
+              title="ON" text="Shows frames per second in the 3D view: now, average and lowest since you entered it. Higher is smoother." />
           </div>
         </div>
 
