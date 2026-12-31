@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react'
-import { useGameStore, charPosition, siegeNeed, vehicleHolder, supplyKey, stationKey } from '../store/gameStore.js'
+import { useGameStore, charPosition, siegeNeed, stationEmpty, supplyKey } from '../store/gameStore.js'
 import { sampleHeight } from '../game/terrain.js'
 const ISLAND_HALF = 2500
 
@@ -9,8 +9,7 @@ const ISLAND_HALF = 2500
 let _islandCache = null
 let _islandCacheSeed = null
 let _islandCacheTerrain = null
-let _islandCacheW = 0
-let _islandCacheH = 0
+const MAP_CELLS = 300   // the island is drawn on a 300 x 300 grid (17 m squares), whatever the screen size
 
 // The island is square: draw it as the largest square that fits the canvas, centred, so it keeps its
 // true shape on any screen (it used to be stretched to fill the canvas: tall on an upright phone,
@@ -29,9 +28,7 @@ function buildingGone(s, settlement, type) {
     return names.length > 0 ? `used by ${names.join(', ')} until the next sync` : null
   }
   const vehicle = type === 'garage' ? 'snowcat' : type === 'paramotor_hanger' ? 'paramotor' : null
-  if (vehicle && s.lostVehicles.includes(stationKey(settlement.id, vehicle))) return `empty, ${vehicle} lost`
-  const holder = vehicle && vehicleHolder(s, vehicle)
-  return holder ? `${vehicle} taken by ${holder.name}` : null
+  return vehicle && stationEmpty(s, settlement.id, vehicle) ? `${vehicle} not here` : null
 }
 
 const TAP_PX     = 28  // a tap selects the nearest marker within this distance
@@ -113,37 +110,35 @@ export function StrategyMap({ onBack }) {
       const h = canvas.height
       ctx.clearRect(0, 0, w, h)
 
-      // Island background — build once per seed/size; reuse on every subsequent draw and remount.
-      if (!_islandCache || _islandCacheSeed !== worldSeed || _islandCacheTerrain !== terrainType || _islandCacheW !== w || _islandCacheH !== h) {
+      // Island background — build once per seed; reuse on every subsequent draw and remount.
+      if (!_islandCache || _islandCacheSeed !== worldSeed || _islandCacheTerrain !== terrainType) {
         const island = document.createElement('canvas')
-        island.width = w
-        island.height = h
+        island.width = MAP_CELLS
+        island.height = MAP_CELLS
         const ic = island.getContext('2d')
         ic.fillStyle = '#081420'      // ocean
-        ic.fillRect(0, 0, w, h)
-        const STEP = 5               // px per sample — ~5 world-km resolution
-        const { size, ox, oy } = mapSquare(w, h)
-        for (let py = 0; py < size; py += STEP) {
-          for (let px = 0; px < size; px += STEP) {
-            const wx = (px / size) * (ISLAND_HALF * 2) - ISLAND_HALF
-            const wz = (py / size) * (ISLAND_HALF * 2) - ISLAND_HALF
-            const height = sampleHeight(wx, wz)
+        ic.fillRect(0, 0, MAP_CELLS, MAP_CELLS)
+        const toWorld = c => ((c + 0.5) / MAP_CELLS) * (ISLAND_HALF * 2) - ISLAND_HALF   // middle of the square
+        for (let cz = 0; cz < MAP_CELLS; cz++) {
+          for (let cx = 0; cx < MAP_CELLS; cx++) {
+            const height = sampleHeight(toWorld(cx), toWorld(cz))
             // Paler with height (only the mountains are high enough)
             if (height > 0) ic.fillStyle = height > 80 ? '#7d8c90' : height > 45 ? '#56676a' : height > 18 ? '#34483e' : '#1a2e1a'
-            if (height > 0) ic.fillRect(ox + px, oy + py, STEP + 1, STEP + 1)
+            if (height > 0) ic.fillRect(cx, cz, 1, 1)
           }
         }
         _islandCache = island
         _islandCacheSeed = worldSeed
         _islandCacheTerrain = terrainType
-        _islandCacheW = w
-        _islandCacheH = h
       }
 
       // Draw island with zoom/pan applied (scales the cached bitmap)
+      const { size, ox, oy } = mapSquare(w, h)
+      ctx.fillStyle = '#081420'      // ocean on either side of the square
+      ctx.fillRect(0, 0, w, h)
       ctx.save()
       ctx.setTransform(zoom, 0, 0, zoom, pan.x + w / 2 * (1 - zoom), pan.y + h / 2 * (1 - zoom))
-      ctx.drawImage(_islandCache, 0, 0)
+      ctx.drawImage(_islandCache, ox, oy, size, size)
       ctx.restore()
 
       // Grid lines (in screen space, faint)
@@ -676,7 +671,7 @@ export function StrategyMap({ onBack }) {
             <div style={{ color: '#ccc', marginBottom: 4 }}>
               <span style={{ color: '#888' }}>Buildings: </span>
               {selectedSettlement.buildings.map((b, i) => {
-                const gone = buildingGone({ allies, activeAllyId, player, recruitedAllies, sabotagedBuildings, usedSupplies, lostVehicles }, selectedSettlement, b)
+                const gone = buildingGone({ allies, activeAllyId, player, recruitedAllies, sabotagedBuildings, usedSupplies, abandonedVehicles, lostVehicles }, selectedSettlement, b)
                 return (
                   <span key={i}>
                     {i > 0 && '  ·  '}

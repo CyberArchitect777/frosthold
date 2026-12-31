@@ -26,12 +26,50 @@ function seededRand(seed) {
 
 const POLICE_COUNT = 19
 
+// The main landmass, as a test for whether a spot can be reached from it without crossing water
+// (nobody can ski or drive across the sea). Dunes near the coast can leave islets cut off from it.
+const CELL = 12, CELLS = 292   // metres per grid square; the grid covers the island (about 1700 m radius)
+const cellOf = (x, z) => Math.round(z / CELL + CELLS / 2) * CELLS + Math.round(x / CELL + CELLS / 2)
+
+function findMainland() {
+  const land = new Uint8Array(CELLS * CELLS)   // 1 = land not visited yet (over 0.5 m, so not a neck awash)
+  for (let j = 0; j < CELLS; j++) {
+    for (let i = 0; i < CELLS; i++) {
+      if (sampleHeight((i - CELLS / 2) * CELL, (j - CELLS / 2) * CELL) > 0.5) land[j * CELLS + i] = 1
+    }
+  }
+  let mainland = new Set()
+  for (let start = 0; start < land.length; start++) {
+    if (!land[start]) continue
+    const area = [start]
+    land[start] = 0
+    for (let n = 0; n < area.length; n++) {   // area grows as neighbours are found
+      for (const next of [area[n] + 1, area[n] - 1, area[n] + CELLS, area[n] - CELLS]) {
+        if (land[next]) { land[next] = 0; area.push(next) }
+      }
+    }
+    if (area.length > mainland.size) mainland = new Set(area)
+  }
+  return mainland
+}
+
+// More than a third of the ground 40 m out is water: a spit or a tiny islet
+function surroundedByWater(x, z) {
+  let wet = 0
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2
+    if (sampleHeight(x + Math.cos(a) * 40, z + Math.sin(a) * 40) <= 0) wet++
+  }
+  return wet > 4
+}
+
 export function generateSettlements(worldSeed) {
   const rand = seededRand(worldSeed + 88888)
   const SEARCH = HALF * 0.88   // stay comfortably inside island edge
   const MIN_DIST = 44          // minimum spacing between settlements (44 m)
   const TARGET = 180
 
+  const mainland = findMainland()
   const settlements = []
   let attempts = 0
 
@@ -51,6 +89,8 @@ export function generateSettlements(worldSeed) {
       if (Math.abs(h - baseH) > 2.5) { steep = true; break }
     }
     if (steep) continue
+
+    if (!mainland.has(cellOf(x, z)) || surroundedByWater(x, z)) continue
 
     const tooClose = settlements.some(s => Math.hypot(s.x - x, s.z - z) < MIN_DIST)
     if (tooClose) continue

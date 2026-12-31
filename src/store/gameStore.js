@@ -41,10 +41,13 @@ export function supplyKey(charId, settlementId, type) {
   return `${charId}:${settlementId}:${type}`
 }
 
-// The living character holding the team's snowcat or paramotor, or null
-export function vehicleHolder(s, type) {
-  return withActive(s.allies, s.activeAllyId, s.player)
-    .find(a => a.vehicle === type && a.status !== 'dead') ?? null
+// Each garage has one snowcat and each hangar one paramotor (owner, 2026-12-31). True when this settlement's
+// isn't there: someone has it, it was left somewhere on the island, or it's gone for good.
+export function stationEmpty(s, settlementId, vehicle) {
+  return s.lostVehicles.includes(stationKey(settlementId, vehicle)) ||
+    s.abandonedVehicles.some(v => v.type === vehicle && v.from === settlementId) ||
+    withActive(s.allies, s.activeAllyId, s.player)
+      .some(a => a.vehicle === vehicle && a.vehicleFrom === settlementId && a.status !== 'dead')
 }
 
 // Where a character is now: team members have a position, others sit at their home settlement.
@@ -69,16 +72,19 @@ function nearest(items, pos) {
 // Vehicles left in the field. One that has run dry can't be refuelled out there, so it's gone for good
 // (owner, 2026-12-22). Older saves can have a vehicle with no fuel recorded: that one stays.
 const notEmpty = v => v.fuel === undefined || v.fuel > 0
-// Leave the active character's vehicle where it is. An empty one is lost, and the garage or hangar it came
-// from has none left (lostVehicles); the rest of the island's still have theirs.
+// The active character's vehicle is gone for good, so the garage or hangar it came from has none left
+function vehicleLost(s) {
+  const { vehicle, vehicleFrom } = s.player
+  return vehicleFrom ? { lostVehicles: [...new Set([...s.lostVehicles, stationKey(vehicleFrom, vehicle)])] } : {}
+}
+// Leave the active character's vehicle where it is. An empty one is lost.
 function leaveVehicle(s) {
   const p = s.player
   const left = { id: `v_${Date.now()}`, type: p.vehicle, x: p.position.x, z: p.position.z, fuel: p.fuel, from: p.vehicleFrom ?? null }
-  if (notEmpty(left)) return { abandonedVehicles: [...s.abandonedVehicles, left] }
-  return left.from ? { lostVehicles: [...new Set([...s.lostVehicles, stationKey(left.from, left.type)])] } : {}
+  return notEmpty(left) ? { abandonedVehicles: [...s.abandonedVehicles, left] } : vehicleLost(s)
 }
 
-// Key for lostVehicles: this settlement's garage (snowcat) or hangar (paramotor) has no vehicle left
+// Key for lostVehicles: this settlement's garage (snowcat) or hangar (paramotor) has lost its vehicle for good
 export function stationKey(settlementId, vehicle) {
   return `${settlementId}:${vehicle}`
 }
@@ -209,7 +215,7 @@ export const useGameStore = create(
   recruitedAllies: [],    // ids of everyone who has joined the team (starting character included)
   sabotagedBuildings: [], // ["settlementId:buildingType", ...]
   abandonedVehicles: [],      // { id, type, x, z, fuel, from }[] — from: the settlement it was taken from
-  lostVehicles: [],           // stationKey()s of garages and hangars whose vehicle ran out of fuel, for good
+  lostVehicles: [],           // stationKey()s of garages and hangars whose vehicle ran out of fuel or was destroyed
 
   // Mission
   enemyMorale: 100,       // 100–0; reaching 0 = occupation collapses = win
@@ -536,28 +542,27 @@ export const useGameStore = create(
     }))
   },
 
-  // Returns false if the team's snowcat is already taken, or this garage's was lost
+  // Returns false if this garage's snowcat isn't there, or the character already has a vehicle
   acquireSnowcat(settlementId = null) {
     const s = get()
-    if (vehicleHolder(s, 'snowcat') || s.lostVehicles.includes(stationKey(settlementId, 'snowcat'))) return false
+    if (s.player.vehicle || stationEmpty(s, settlementId, 'snowcat')) return false
     set(s => ({
       player: { ...s.player, travelMode: 'snowcat', fuel: 100, vehicle: 'snowcat', vehicleFrom: settlementId },
     }))
     return true
   },
 
-  // Take off from a hangar, refuelled. Returns false if another character has the paramotor;
-  // the character already holding it can relaunch (I30), from any hangar. Also false if this hangar's was lost.
+  // Take off from a hangar, refuelled. A character who already has a paramotor can relaunch it from any
+  // hangar (I30). Otherwise returns false if this hangar's isn't there.
   ascendCableCar(settlementId = null) {
     const s = get()
-    const holder = vehicleHolder(s, 'paramotor')
-    if (holder && holder.id !== s.activeAllyId) return false
-    if (!holder && s.lostVehicles.includes(stationKey(settlementId, 'paramotor'))) return false
+    const hasOne = s.player.vehicle === 'paramotor'
+    if (!hasOne && stationEmpty(s, settlementId, 'paramotor')) return false
     // A snowcat is left behind at the hangar rather than lost
     if (s.player.vehicle === 'snowcat') s.abandonVehicle()
     set(s => ({
       player: { ...s.player, travelMode: 'paramotor', vehicle: 'paramotor', fuel: 100,
-        vehicleFrom: holder ? s.player.vehicleFrom : settlementId },
+        vehicleFrom: hasOne ? s.player.vehicleFrom : settlementId },
     }))
     return true
   },
@@ -657,6 +662,13 @@ export const useGameStore = create(
         player: { ...s.player, vehicle: null, travelMode: 'ski' },
       }
     })
+  },
+
+  // The active character's vehicle was destroyed by the enemy: gone for good (owner, 2026-12-31)
+  destroyVehicle() {
+    set(s => s.player.vehicle
+      ? { ...vehicleLost(s), player: { ...s.player, vehicle: null, travelMode: 'ski' } }
+      : {})
   },
 
   collectVehicle(vehicleId) {

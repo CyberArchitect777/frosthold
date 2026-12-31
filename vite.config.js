@@ -9,7 +9,8 @@ function commitDate() {
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim()
   try {
     const date = git('log', '-1', '--date=format-local:%d %b %Y %H:%M UTC', '--format=%cd')
-    return git('status', '--porcelain') ? `${date} + changes` : date
+    // Vite writes a temporary copy of this file next to it while loading it: not a change (I59)
+    return git('status', '--porcelain', '--', '.', ':!vite.config.js.timestamp-*') ? `${date} + changes` : date
   } catch {
     return 'unknown'
   }

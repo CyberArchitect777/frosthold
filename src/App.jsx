@@ -196,8 +196,9 @@ function Game({ needsRotate }) {
         setRetreatFlash(true)
         setTimeout(() => setRetreatFlash(false), 2500)
       } else if (type === 'playerHit') {
+        // The snowcat first: if the hit also brings the character down, no wreck is left to collect
+        if (mode === 'snowcat') useGameStore.getState().destroyVehicle()
         takeDamage(damage)
-        if (mode === 'snowcat') updatePlayer({ vehicle: null, travelMode: 'ski' })
       } else if (type === 'snipeEnemyFire') {
         // Enemy fires back at sniper — reduce cover HP
         const current = snipeStateRef.current
@@ -512,9 +513,21 @@ function Game({ needsRotate }) {
     return () => window.removeEventListener('keydown', handleKey)
   }, [uiMode, setUiMode, gamePhase, showOptions])
 
-  // Click canvas to lock pointer (desktop)
+  // Let go of the mouse pointer outside the 3D view. While locked, every click goes to the 3D canvas
+  // even when it's hidden, so nothing on the map could be selected. The lock can also arrive late,
+  // just after leaving, hence the listener.
+  const needsPointer = uiMode !== 'action' || isPaused || gamePhase !== 'playing'
+  useEffect(() => {
+    if (!needsPointer) return
+    const release = () => { if (document.pointerLockElement) document.exitPointerLock?.() }
+    release()
+    document.addEventListener('pointerlockchange', release)
+    return () => document.removeEventListener('pointerlockchange', release)
+  }, [needsPointer])
+
+  // Click canvas to lock pointer (mouse look; a finger tap must not lock it)
   function handleCanvasClick() {
-    if (uiMode === 'action' && canvasRef.current) {
+    if (uiMode === 'action' && canvasRef.current && !isTouchDevice()) {
       canvasRef.current.requestPointerLock?.()
     }
   }
@@ -836,7 +849,7 @@ function SituationReport({ report: r, onClose }) {
       <Row label="Settlements held" value={`${f.settlementsHeld} / ${f.totalSettlements}`} />
       <Row label="Enemy vehicles destroyed" value={f.kills} good={f.kills > 0} />
       <Row label="Sabotage" value={f.sabotages} good={f.sabotages > 0} />
-      <Row label="Recruits" value={f.recruits} good={f.recruits > 0} />
+      <Row label="New recruits" value={f.recruits} good={f.recruits > 0} />
       <Row label="Team free" value={f.teamFree}
         note={[f.teamWounded && `${f.teamWounded} badly hurt`, f.teamCaptured && `${f.teamCaptured} captured`, f.teamKilled && `${f.teamKilled} killed`].filter(Boolean).join(', ') || null} />
       <Row label="Expected collapse" value={`day ${f.collapseDay}`}

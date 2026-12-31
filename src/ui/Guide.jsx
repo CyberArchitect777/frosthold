@@ -52,8 +52,8 @@ export function Guide({ onBack }) {
             ['Houses, churches, police stations and watchtowers', 'Rest until the next synchronisation to recover health, or receive first aid to restore 40 health points. First aid is available once per synchronisation.'],
             ['Stores', 'Replenish your missile, ammunition and fuel supplies. Each character can visit a store once per synchronisation.'],
             ['Magazines', 'Replenish your ammunition and collect a missile and dynamite. Each character can use a magazine once per synchronisation.'],
-            ['Garages', 'Collect the snowcat or refuel it for further travel.'],
-            ['Hangars', 'Collect the paramotor and take off with a full tank of fuel.'],
+            ['Garages', 'Collect a snowcat or refuel yours for further travel.'],
+            ['Hangars', 'Collect a paramotor, or refuel yours, and take off with a full tank.'],
             ['Police stations', 'Recruit the local officer to your resistance. If the station has been captured by the enemy, it can be destroyed to release any prisoners held there.'],
             ['Other officers', 'Attempt to recruit officers encountered elsewhere on the island. They may refuse to join, in which case the same character cannot ask them again.'],
             ['Factories', 'Use dynamite to destroy factories before they fall into enemy hands. Captured factories can be used to manufacture additional enemy vehicles.'],
@@ -76,8 +76,8 @@ export function Guide({ onBack }) {
             ['Snowcat', 'A tracked civilian vehicle providing relatively fast movement across flat terrain. A full tank of fuel allows approximately 2 minutes and 45 seconds of driving.'],
             ['Paramotor', 'Provides aerial transport at a speed of 30 km/h while maintaining its flying height. A full tank lasts approximately two minutes, providing a range of around one kilometre. You must land before leaving the 3D view.'],
           ]} />
-          <p>Vehicles can be left at any location and subsequently recovered through the relevant character's profile. A vehicle that runs out of fuel is lost for good, and the garage or hangar it came from will have no replacement.</p>
-          <p>The resistance has access to only one snowcat and one paramotor, so consider carefully where they are left and which characters need them.</p>
+          <p>Vehicles can be left at any location and subsequently recovered through the relevant character's profile. A vehicle that runs out of fuel or is destroyed by the enemy is lost for good, and the garage or hangar it came from will have no replacement.</p>
+          <p>Each garage has one snowcat and each hangar has one paramotor. Before you travel to one, select its settlement on the map to check that the vehicle is still there.</p>
         </Section>
 
         <Section title="HEALTH AND RECOVERY">

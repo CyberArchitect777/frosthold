@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useGameStore, withActive, charPosition, canFirstAid, vehicleHolder, supplyKey, stationKey } from '../store/gameStore.js'
+import { useGameStore, withActive, charPosition, canFirstAid, stationEmpty, supplyKey } from '../store/gameStore.js'
 import { SnowcatIcon } from './SnowcatIcon.jsx'
 
 function fmtTime(mins) {
@@ -102,9 +102,9 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
 
       let action = null
       let customTile = null
-      // A garage or hangar whose vehicle ran dry has none left; it still refuels one that's brought in
+      // A garage or hangar whose vehicle isn't there has none to give; it still refuels one that's brought in
       const stocks = { garage: 'snowcat', ascend: 'paramotor' }[def.tileType]
-      const noneLeft = stocks && lostVehicles.includes(stationKey(charSettlement.id, stocks))
+      const noneLeft = stocks && stationEmpty({ allies, activeAllyId, player, abandonedVehicles, lostVehicles }, charSettlement.id, stocks)
         && !(isActive && player.vehicle === stocks)
       if (isActive) {
         const rate = def.recoveryRate
@@ -128,11 +128,9 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
             if (player.vehicle === 'snowcat') { refuelVehicle(); flash('Snowcat refuelled') }
             else if (player.vehicle === 'paramotor') flash('A garage only refuels snowcats')
             else if (acquireSnowcat(charSettlement.id)) onSki()
-            else flash(`The snowcat is with ${vehicleHolder(useGameStore.getState(), 'snowcat')?.name ?? 'the team'}`)
           }; break
           case 'ascend':  action = () => {
             if (ascendCableCar(charSettlement.id)) onSki()
-            else flash(`The paramotor is with ${vehicleHolder(useGameStore.getState(), 'paramotor')?.name ?? 'the team'}`)
           }; break
           case 'police': {
             const stationAlly = allies.find(a => a.id === charSettlement.allyId)
@@ -184,7 +182,7 @@ export function AllyProfile({ allyId, nearSettlement, onBack, onMap, onSki, onSw
         }
       }
       if (noneLeft) {
-        customTile = { ...def, buildingType: bType, action: null, highlight: false, sub: `Empty — its ${stocks} ran out of fuel and was lost` }
+        customTile = { ...def, buildingType: bType, action: null, highlight: false, sub: `Empty — its ${stocks} is not here` }
       }
       const tile = customTile ?? { ...def, buildingType: bType, action, highlight: def.danger }
       // Rest tiles say how much time resting will take
