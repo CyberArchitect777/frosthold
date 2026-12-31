@@ -515,21 +515,50 @@ function Game({ needsRotate }) {
     return () => window.removeEventListener('keydown', handleKey)
   }, [uiMode, setUiMode, gamePhase, showOptions])
 
+  const lookRef = useRef({ id: null, x: 0, y: 0, moved: 0 })   // the finger or mouse looking around, see below
+
   // Let go of the mouse pointer outside the 3D view. While locked, every click goes to the 3D canvas
   // even when it's hidden, so nothing on the map could be selected. The lock can also arrive late,
   // just after leaving, hence the listener.
   const needsPointer = uiMode !== 'action' || isPaused || gamePhase !== 'playing'
   useEffect(() => {
     if (!needsPointer) return
+    lookRef.current.id = null   // a drag still held when leaving is over (its release may never reach the canvas)
     const release = () => { if (document.pointerLockElement) document.exitPointerLock?.() }
     release()
     document.addEventListener('pointerlockchange', release)
     return () => document.removeEventListener('pointerlockchange', release)
   }, [needsPointer])
 
+  // Hold and drag on the 3D view to look around; the character keeps its heading, and the view
+  // comes back to the front on letting go. Only the canvas listens, so the buttons work as before.
+  const LOOK_DRAG_PX = 6, LOOK_SPEED = 0.006   // radians per pixel: a third of a turn in about 350 px
+  function handleLookStart(e) {
+    if (lookRef.current.id !== null || e.button !== 0) return
+    lookRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 }
+    // Keeps the drag going over buttons (a locked mouse can't leave the canvas anyway)
+    if (!document.pointerLockElement) e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  function handleLookMove(e) {
+    const l = lookRef.current
+    if (e.pointerId !== l.id) return
+    const locked = !!document.pointerLockElement   // then only the movement is reported
+    if (e.buttons === 0 && !locked) { handleLookEnd(e); return }   // let go outside the window
+    const dx = locked ? e.movementX : e.clientX - l.x, dy = locked ? e.movementY : e.clientY - l.y
+    l.x = e.clientX; l.y = e.clientY
+    l.moved += Math.hypot(dx, dy)
+    engineRef.current?.look(dx * LOOK_SPEED, dy * LOOK_SPEED)
+  }
+  function handleLookEnd(e) {
+    if (e.pointerId !== lookRef.current.id) return
+    lookRef.current.id = null
+    engineRef.current?.endLook()
+  }
+
   // Click canvas to lock pointer (mouse look; a finger tap must not lock it)
   function handleCanvasClick() {
-    if (uiMode === 'action' && canvasRef.current && !isTouchDevice()) {
+    if (lookRef.current.moved > LOOK_DRAG_PX) return   // that was looking around, not a click
+    if (uiMode === 'action' && canvasRef.current && !isTouchDevice() && !document.pointerLockElement) {
       canvasRef.current.requestPointerLock?.()
     }
   }
@@ -592,6 +621,11 @@ function Game({ needsRotate }) {
         key={engineKey}
         ref={canvasRef}
         onClick={handleCanvasClick}
+        onPointerDown={handleLookStart}
+        onPointerMove={handleLookMove}
+        onPointerUp={handleLookEnd}
+        onPointerCancel={handleLookEnd}
+        onLostPointerCapture={handleLookEnd}
         style={{
           position: 'absolute', inset: 0,
           width: '100%', height: '100%',

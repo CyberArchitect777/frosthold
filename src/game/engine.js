@@ -477,7 +477,13 @@ export class GameEngine {
   setTouchLeft(active)     { this.player.setTouchLeft(active) }
   setTouchRight(active)    { this.player.setTouchRight(active) }
 
-  pause()  { this.isPaused = true }
+  look(dYaw, dPitch)       { if (!this.isPaused) this.player.look(dYaw, dPitch) }
+  endLook()                { this.player.endLook() }
+
+  pause() {
+    this.isPaused = true
+    this.player.endLook(true)
+  }
   resume() {
     this.isPaused = false
     this.lastTime = performance.now()

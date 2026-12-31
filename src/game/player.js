@@ -19,6 +19,8 @@ const PARAMOTOR_SINK       = 3.0    // m/s down while descending
 const PARAMOTOR_FLARE      = 1.2    // m/s — most sink rate in the last few metres, for a soft landing
 const PARAMOTOR_TAKEOFF    = 2.0    // s of automatic climb after take-off
 const COLLISION_RADIUS    = 0.5
+const LOOK_RETURN         = 9      // how quickly the view swings back to the front once let go (most of the way in 0.3 s)
+const LOOK_PITCH_MAX      = 1.2    // radians up or down while looking around
 
 // Extra braking (m/s²) that cancels the pull of a long mountain slope, so you can always stop.
 // Not on the flat island, whose dunes are too short to need it.
@@ -38,6 +40,11 @@ export class PlayerController {
     this.mouseDeltaX = 0
     this.mouseDeltaY = 0
     this.isPointerLocked = false
+
+    // Looking around while the 3D view is held: turns the camera only, never the character
+    this.isLooking = false
+    this.lookYaw   = 0   // radians from straight ahead, up to half a turn either way
+    this.lookPitch = 0
 
     // Keyboard state
     this.keys = {}
@@ -75,6 +82,7 @@ export class PlayerController {
       this.isPointerLocked = document.pointerLockElement !== null
     }
     this._onMouseMove = e => {
+      if (this.isLooking) return   // the mouse is moving the view, not steering
       this.mouseX        = e.clientX
       this._mouseMovedAt = performance.now()
       if (this.isPointerLocked) {
@@ -87,6 +95,24 @@ export class PlayerController {
     window.addEventListener('blur',    this._onBlur)
     document.addEventListener('pointerlockchange', this._onPointerLockChange)
     document.addEventListener('mousemove', this._onMouseMove)
+  }
+
+  // Turn the view by this many radians (right and down are positive), like the sniper view
+  look(dYaw, dPitch) {
+    this.isLooking = true
+    this.lookYaw   = Math.max(-Math.PI, Math.min(Math.PI, this.lookYaw - dYaw))
+    const pitch    = this.rotation.x + this.lookPitch - dPitch
+    this.lookPitch = Math.max(-LOOK_PITCH_MAX, Math.min(LOOK_PITCH_MAX, pitch)) - this.rotation.x
+  }
+
+  // Let go: the view swings back to the front, or goes there at once
+  endLook(atOnce = false) {
+    this.isLooking = false
+    this._mouseMovedAt = 0   // where the mouse ended up mustn't steer
+    if (atOnce) {
+      this.lookYaw = this.lookPitch = 0
+      this.camera.rotation.copy(this.rotation)
+    }
   }
 
   setGyroInput(gamma, beta) {
@@ -130,6 +156,12 @@ export class PlayerController {
     }
     if (this.travelMode !== 'paramotor') this._keepOutOfSea(px, pz)
 
+    if (!this.isLooking) {
+      const left = Math.exp(-LOOK_RETURN * dt)
+      this.lookYaw   = Math.abs(this.lookYaw)   < 0.002 ? 0 : this.lookYaw   * left
+      this.lookPitch = Math.abs(this.lookPitch) < 0.002 ? 0 : this.lookPitch * left
+    }
+
     this._applyGround()
     this._updateCamera()
 
@@ -150,6 +182,7 @@ export class PlayerController {
   // while the mouse has moved recently (avoids pulling when mouse is idle/off-screen).
   _mouseJoystick() {
     if ('ontouchstart' in window) return 0              // never on touch devices
+    if (this.isLooking) return 0
     if (performance.now() - this._mouseMovedAt > 800) return 0  // idle = no pull
     const cx = window.innerWidth / 2
     return Math.max(-1, Math.min(1, (this.mouseX - cx) / cx))
@@ -430,6 +463,8 @@ export class PlayerController {
     }
 
     this.camera.rotation.copy(this.rotation)
+    this.camera.rotation.y += this.lookYaw
+    this.camera.rotation.x += this.lookPitch
   }
 
   getFuelDrain(dt) {

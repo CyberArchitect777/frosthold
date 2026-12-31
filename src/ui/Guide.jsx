@@ -95,6 +95,7 @@ export function Guide({ onBack }) {
             ['S / ↓', 'Brake or slow down; descend in the paramotor'],
             ['A / ←', 'Turn left'],
             ['D / →', 'Turn right'],
+            ['HOLD MOUSE', 'Hold the left button on the 3D view and drag to look around. You keep facing and moving the same way, and the view returns to the front when you let go'],
             ['SPACE', 'Fire the selected weapon'],
             ['G', 'Switch between missile and gun'],
             ['E / ENTER', 'Access a settlement or return to the Team screen'],
@@ -104,6 +105,7 @@ export function Guide({ onBack }) {
 
         <Section title="MOBILE CONTROLS">
           <p>On mobile devices, use the on-screen buttons to control movement and actions, with the option to steer by tilting the device.</p>
+          <p>Hold a finger on an empty part of the 3D view and drag to look around. Your character keeps facing and moving the same way, and the view returns to the front when you let go. Weapons fire where the crosshair points, so you can also aim this way.</p>
           <p>The game is played in landscape. Tap STRATEGY at the top right of the 3D view to access the Team screen.</p>
         </Section>
 
