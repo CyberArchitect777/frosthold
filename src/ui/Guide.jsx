@@ -64,7 +64,8 @@ export function Guide({ onBack }) {
         <Section title="COMBAT">
           <p>Combat begins when an enemy vehicle comes within 200 metres of your character.</p>
           <p>Your <b>missile</b> can destroy an enemy vehicle with a single direct hit, although you can only carry one at a time. Alternatively, your <b>gun</b> can destroy a vehicle with five successful hits.</p>
-          <p>Enemy vehicles take a few seconds to begin firing, and their turrets rotate relatively slowly. Use this opportunity to attack while remaining mobile and avoiding incoming fire.</p>
+          <p>Enemy vehicles keep their distance and hide behind rises in the ground while they reload. To fire, a vehicle must come into view, stop and aim, and it stays put for a moment afterwards. This is the best time to attack. Hitting one on the move means aiming ahead of it.</p>
+          <p>They aim at where you are heading, so keep changing direction. Standing still or driving right up to one is dangerous. High ground blocks fire in both directions, and your gun is less accurate at long range.</p>
           <p>To escape combat, move at least 250 metres away from every enemy vehicle.</p>
           <p>The paramotor provides an effective means of avoiding pursuit, as enemy vehicles cannot follow you into the air. However, they can still fire at you while you are flying.</p>
         </Section>

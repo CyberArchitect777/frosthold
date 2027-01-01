@@ -35,9 +35,39 @@ const PATROL_RADIUS  = 20   // m
 const PATROL_SPEED   = 3    // m/s
 const SHORE_HEIGHT   = 0.5  // m — enemy vehicles stay on ground higher than this (C14)
 const COMBAT_RANGE   = 200  // m — an enemy this close starts a fight
+// Enemy tanks in a fight: each keeps its distance, drives behind a rise while it reloads, comes out to
+// a spot with a clear view, halts to aim and fire, then moves on. The halt is the player's best chance.
+const TANK_NEAR       = 55    // m from the player — the distances a tank likes to keep
+const TANK_FAR        = 115
+const TANK_CROWDED    = 40    // m — closer than this, it breaks off and makes for somewhere else
+const TANK_FIRE_RANGE = 150   // m — it doesn't shoot from further away
+const TANK_SPEED      = 9     // m/s
+const TANK_REVERSE    = 5     // m/s
+const TANK_ACCEL      = 4     // m/s²
+const TANK_TURN       = 1.2   // radians/s
+const TANK_AIM_TIME   = 1.5   // s halted with the turret on the player before it fires
+const TANK_LINGER     = 1.0   // s it stays put after firing
+const TANK_EYE        = 1.5   // m above the ground: what it sees and is seen by
+const TURRET_TURN     = Math.PI / 4          // radians/s (45°/s)
+const TURRET_AIM      = 10 * Math.PI / 180   // fires only when within 10° of the player
+const ENEMY_MISSILE_SPEED = 28  // m/s
+// The gun is at its best up to GUN_FULL_RANGE, falling to GUN_FAR_FACTOR of that at GUN_FAR_RANGE and beyond
+const GUN_FULL_RANGE = 50, GUN_FAR_RANGE = 150, GUN_FAR_FACTOR = 0.4
 // N9: flags over settlements the enemy holds or besieges, and burnt-out sabotaged buildings
 const FLAG_COLOUR = { captured: 0xb3201c, contested: 0xe07a1c }
 const CHARRED_COLOUR = 0x231d1a
+
+const angleDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b))
+
+// Whether the ground leaves a clear line between two points
+function clearLine(ax, ay, az, bx, by, bz) {
+  const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 4)
+  for (let i = 1; i < n; i++) {
+    const f = i / n
+    if (sampleHeight(ax + (bx - ax) * f, az + (bz - az) * f) > ay + (by - ay) * f) return false
+  }
+  return true
+}
 
 // A stable number in [0, 1) from a string (an enemy vehicle's id)
 function hash01(str) {
@@ -107,8 +137,8 @@ export class GameEngine {
     this._enemyFightSpots = new Map() // id → { x, z, sx, sz }: where a vehicle ended a fight (C11)
     this._settlementStatus = { captured: [], contested: [], sabotaged: [] } // N9
     this._combatActive = false
-    this._combatEnemies = []        // [{ id, x, z, vx, vz, fireTimer, hits, zigPhase }]
-    this._combatEnemyMeshes = new Map() // id → { body, turret, bodyGeo, turretGeo, mat }
+    this._combatEnemies = []        // [{ id, x, z, vx, vz, speed, heading, turretYaw, state, goal, fireTimer, hits, … }]
+    this._combatEnemyMeshes = new Map() // id → { body, turret, bodyGeo, turretGeo, barrelGeo, mat }
     this._playerMissiles = []       // { mesh, x, z, y, vx, vy, vz }
     this._enemyMissiles = []        // { mesh, x, z, y, vx, vy, vz }
     this._missileMat = null
@@ -1255,12 +1285,18 @@ export class GameEngine {
     return true
   }
 
-  // C2: the gun hits only an enemy near the crosshair (within GUN_AIM_DEG); it used to hit the
-  // nearest enemy wherever the player was facing
+  // C2: the gun hits only an enemy near the crosshair (within GUN_AIM_DEG) that isn't behind a rise,
+  // and less often from further away
   fireGun() {
     if (!this._combatActive) return false
     const enemy = this._aimedCombatEnemy(GUN_AIM_DEG)
-    const hitChance = this._travelMode === 'snowcat' ? 0.50 : 0.25
+    let hitChance = this._travelMode === 'snowcat' ? 0.50 : 0.25
+    if (enemy) {
+      const pp = this.camera.position
+      const far = (Math.hypot(enemy.x - pp.x, enemy.z - pp.z) - GUN_FULL_RANGE) / (GUN_FAR_RANGE - GUN_FULL_RANGE)
+      hitChance *= 1 - (1 - GUN_FAR_FACTOR) * Math.max(0, Math.min(1, far))
+      if (!this._tankSees(enemy.x, enemy.z)) hitChance = 0
+    }
     const hit = !!enemy && Math.random() < hitChance
     this._audio?.playGunShot()              // every shot is heard; a miss also ricochets
     if (!hit) this._audio?.playRicochet()
@@ -1427,18 +1463,25 @@ export class GameEngine {
     const mat = new THREE.MeshLambertMaterial({ color: 0x3a4a2a })
     const body = new THREE.Mesh(bodyGeo, mat)
     const turret = new THREE.Mesh(turretGeo, mat)
+    const barrelGeo = new THREE.BoxGeometry(0.22, 0.22, 2.2)   // shows where it's aiming
+    const barrel = new THREE.Mesh(barrelGeo, mat)
+    barrel.position.set(0, 0.05, 1.6)
+    turret.add(barrel)
     const h = sampleHeight(vehicle.x, vehicle.z)
     body.position.set(vehicle.x, h + 0.55, vehicle.z)
     turret.position.set(vehicle.x, h + 1.15, vehicle.z)
     this.scene.add(body, turret)
-    this._combatEnemyMeshes.set(vehicle.id, { body, turret, bodyGeo, turretGeo, mat })
+    this._combatEnemyMeshes.set(vehicle.id, { body, turret, bodyGeo, turretGeo, barrelGeo, mat })
 
-    const heading = Math.random() * Math.PI * 2
+    const heading = vehicle.heading ?? 0   // carries on the way it was driving
     this._combatEnemies.push({
       id: vehicle.id,
       x: vehicle.x, z: vehicle.z,
-      vx: (Math.random() - 0.5) * 4,
-      vz: (Math.random() - 0.5) * 4,
+      vx: 0, vz: 0,
+      speed: 0,                             // along its heading; negative in reverse
+      state: 'attack',                      // 'cover' (reloading) → 'attack' (finding a shot) → 'aim' (halted)
+      goal: null, goalTime: 0,              // where it's driving, and how long it will keep trying
+      aimTime: 0, blindTime: 0, linger: 0,
       fireTimer: 4.0 + Math.random() * 1.0, // hold fire at first so the player can turn to face them
       hits: 0,
       zigPhase: Math.random() * Math.PI * 2,
@@ -1466,7 +1509,7 @@ export class GameEngine {
     const meshes = this._combatEnemyMeshes.get(id)
     if (meshes) {
       this.scene.remove(meshes.body, meshes.turret)
-      meshes.bodyGeo.dispose(); meshes.turretGeo.dispose(); meshes.mat.dispose()
+      meshes.bodyGeo.dispose(); meshes.turretGeo.dispose(); meshes.barrelGeo.dispose(); meshes.mat.dispose()
       this._combatEnemyMeshes.delete(id)
     }
 
@@ -1511,11 +1554,12 @@ export class GameEngine {
 
     for (const [, meshes] of this._combatEnemyMeshes) {
       this.scene.remove(meshes.body, meshes.turret)
-      meshes.bodyGeo.dispose(); meshes.turretGeo.dispose(); meshes.mat.dispose()
+      meshes.bodyGeo.dispose(); meshes.turretGeo.dispose(); meshes.barrelGeo.dispose(); meshes.mat.dispose()
     }
     this._combatEnemyMeshes.clear()
     this._combatEnemies = []
     this._combatActive = false
+    this._playerTrack = null
 
     if (this.onCombatEvent) this.onCombatEvent({ type: eventType, vehicleId, destroyed: eventType === 'exit' })
   }
@@ -1531,97 +1575,177 @@ export class GameEngine {
     else { enemy.x = ox; enemy.z = oz; enemy.vx = 0; enemy.vz = 0 }
   }
 
+  // The player's recent velocity, smoothed, which tanks use to aim ahead. Because it lags, a player
+  // who keeps changing course or speed is hard to hit.
+  _trackPlayer(dt) {
+    const pp = this.camera.position
+    const t = this._playerTrack ??= { x: pp.x, y: pp.y, z: pp.z, vx: 0, vy: 0, vz: 0 }
+    if (dt <= 0) return
+    const k = Math.min(1, dt / 0.5)
+    const jumped = Math.hypot(pp.x - t.x, pp.z - t.z) > 20   // moved by the game, not by travelling
+    for (const a of ['x', 'y', 'z']) {
+      const v = jumped ? 0 : (pp[a] - t[a]) / dt
+      t['v' + a] += (v - t['v' + a]) * k
+      t[a] = pp[a]
+    }
+  }
+
+  // Whether a tank at (x, z) and the player can see each other over the ground
+  _tankSees(x, z) {
+    const pp = this.camera.position
+    return clearLine(x, sampleHeight(x, z) + TANK_EYE, z, pp.x, pp.y, pp.z)
+  }
+
+  // What a tank does next. Against a paramotor in the air it stays put and only shoots: ground
+  // vehicles can't follow it (owner decision 2026-11-07).
+  _thinkTank(enemy, dt, dist, sees, onTarget) {
+    const flying = this._travelMode === 'paramotor'
+    enemy.goalTime -= dt
+    enemy.linger = Math.max(0, enemy.linger - dt)
+
+    if (flying) { enemy.state = 'aim'; enemy.goal = null }
+    else if (enemy.state !== 'aim' && enemy.linger === 0) {
+      // No hiding while the player is getting away
+      if (enemy.state === 'cover' && (enemy.fireTimer === 0 || dist > TANK_FAR)) { enemy.state = 'attack'; enemy.goal = null }
+      // Loaded, in view and at a fair distance: halt here
+      if (enemy.state === 'attack' && enemy.fireTimer === 0 && sees && dist > TANK_CROWDED && dist < TANK_FAR + 25) {
+        enemy.state = 'aim'; enemy.goal = null; enemy.aimTime = 0; enemy.blindTime = 0
+      } else {
+        const there = enemy.goal && Math.hypot(enemy.goal.x - enemy.x, enemy.goal.z - enemy.z) < 6
+        // In cover it waits out the reload, unless the player has found it
+        const waiting = there && enemy.state === 'cover' && !sees && dist > TANK_CROWDED
+        if (!waiting && (!enemy.goal || there || enemy.goalTime <= 0)) this._pickTankGoal(enemy, enemy.state === 'cover')
+      }
+    }
+
+    // The player is right on top of it: shoot on the move rather than stop
+    if (enemy.state !== 'aim' && dist < TANK_CROWDED && sees && onTarget && enemy.fireTimer === 0) {
+      this._fireEnemyMissileFrom(enemy)
+      enemy.fireTimer = 3.0 + Math.random() * 2.0
+    }
+    if (enemy.state !== 'aim') return
+    enemy.blindTime = sees ? 0 : enemy.blindTime + dt
+    enemy.aimTime = sees && onTarget && Math.abs(enemy.speed) < 1 ? enemy.aimTime + dt : 0
+    if (enemy.aimTime >= TANK_AIM_TIME && enemy.fireTimer === 0 && dist < TANK_FIRE_RANGE) {
+      this._fireEnemyMissileFrom(enemy)
+      enemy.fireTimer = 3.0 + Math.random() * 2.0
+      enemy.aimTime = 0
+      enemy.linger = TANK_LINGER
+      enemy.state = 'cover'; enemy.goal = null
+    } else if (!flying && (enemy.blindTime > 2 || dist < TANK_CROWDED || dist > TANK_FIRE_RANGE)) {
+      enemy.state = 'attack'; enemy.goal = null   // lost sight of the player, or they've come too close
+    }
+  }
+
+  // Choose somewhere within a short drive: out of the player's sight to reload (hide), or with a clear
+  // view to shoot from. Never across water, and preferably not past the player or up a steep slope.
+  _pickTankGoal(enemy, hide) {
+    const pp = this.camera.position
+    const dist = Math.hypot(enemy.x - pp.x, enemy.z - pp.z)
+    const h0 = sampleHeight(enemy.x, enemy.z)
+    // Judge the distance from where the player is heading, to get ahead of one who's on the move
+    const track = this._playerTrack ?? { vx: 0, vz: 0 }
+    const fx = pp.x + track.vx * 4, fz = pp.z + track.vz * 4
+    let best = null, bestScore = -Infinity
+    const a0 = Math.random() * Math.PI * 2
+    for (let k = 0; k < 16; k++) {
+      const a = a0 + k * Math.PI / 8
+      const d = 18 + Math.random() * 32
+      const dx = Math.sin(a), dz = Math.cos(a)
+      let score = -d * 0.03 + Math.random(), wet = false, prev = h0, steepest = 0, nearest = dist
+      for (let i = 1; i <= 5; i++) {
+        const x = enemy.x + dx * d * i / 5, z = enemy.z + dz * d * i / 5
+        const h = sampleHeight(x, z)
+        if (h <= SHORE_HEIGHT) { wet = true; break }
+        steepest = Math.max(steepest, Math.abs(h - prev) / (d / 5)); prev = h
+        nearest = Math.min(nearest, Math.hypot(x - pp.x, z - pp.z))
+      }
+      if (wet) continue
+      const x = enemy.x + dx * d, z = enemy.z + dz * d
+      const r = Math.hypot(x - fx, z - fz)
+      score -= Math.max(0, TANK_NEAR - r, r - TANK_FAR) * 0.15
+      if (nearest < TANK_CROWDED && nearest < dist - 2) score -= 6
+      if (steepest > 0.4) score -= 3
+      if (this._tankSees(x, z) !== hide) score += 4
+      for (const o of this._combatEnemies) {   // spread out, so they come from different sides
+        if (o !== enemy && Math.hypot((o.goal ?? o).x - x, (o.goal ?? o).z - z) < 30) score -= 4
+      }
+      if (score > bestScore) { bestScore = score; best = { x, z } }
+    }
+    enemy.goal = best          // none (water all round): stay here and try again shortly
+    enemy.goalTime = best ? 8 : 1
+  }
+
+  // Drives the way a tracked vehicle does: along its hull, turning at a limited rate, backing away
+  // rather than turning round when the goal is behind it
+  _driveTank(enemy, dt, dist) {
+    let want = 0
+    if (enemy.goal && enemy.linger === 0) {
+      let gx = enemy.goal.x - enemy.x, gz = enemy.goal.z - enemy.z
+      const left = Math.hypot(gx, gz) || 1
+      gx /= left; gz /= left
+      for (const o of this._combatEnemies) {   // steer clear of each other
+        const dx = enemy.x - o.x, dz = enemy.z - o.z, d = Math.hypot(dx, dz)
+        if (o !== enemy && d < 12) { gx += dx / (d || 1) * (12 - d) / 6; gz += dz / (d || 1) * (12 - d) / 6 }
+      }
+      let course = Math.atan2(gx, gz)
+      if (left > 15) {
+        enemy.zigPhase += 1.2 * dt
+        if (dist < TANK_FAR) course += Math.sin(enemy.zigPhase) * 0.35   // weaves, so it isn't an easy moving target
+        // Swerves when one of the player's missiles comes near
+        for (const m of this._playerMissiles) {
+          if (Math.hypot(m.x - enemy.x, m.z - enemy.z) < 30) course += enemy.zigPhase % 2 < 1 ? 0.8 : -0.8
+        }
+      }
+      let diff = angleDiff(course, enemy.heading)
+      const reverse = Math.abs(diff) > 2.1 && (enemy.speed <= 0.5 || dist < TANK_CROWDED)
+      if (reverse) diff = angleDiff(course + Math.PI, enemy.heading)
+      enemy.heading += Math.sign(diff) * Math.min(Math.abs(diff), TANK_TURN * dt)
+      want = (reverse ? -TANK_REVERSE : TANK_SPEED) * Math.max(0.25, Math.cos(Math.min(Math.abs(diff), 1.4)))
+      if (left < 15) want *= Math.max(0.3, left / 15)
+      const s = Math.sign(want)
+      const climb = (sampleHeight(enemy.x + Math.sin(enemy.heading) * s * 4, enemy.z + Math.cos(enemy.heading) * s * 4) - sampleHeight(enemy.x, enemy.z)) / 4
+      want *= Math.max(0.35, 1 - Math.max(0, climb) * 0.9)   // slower uphill
+    }
+    const change = want - enemy.speed
+    enemy.speed += Math.sign(change) * Math.min(Math.abs(change), TANK_ACCEL * (want === 0 ? 2 : 1) * dt)
+    enemy.vx = Math.sin(enemy.heading) * enemy.speed
+    enemy.vz = Math.cos(enemy.heading) * enemy.speed
+    const ox = enemy.x, oz = enemy.z
+    enemy.x += enemy.vx * dt
+    enemy.z += enemy.vz * dt
+    this._keepEnemyOutOfSea(enemy, ox, oz)
+    if (Math.hypot(enemy.x - ox, enemy.z - oz) < Math.abs(enemy.speed) * dt * 0.5) {
+      enemy.speed = 0; enemy.goal = null   // stopped by the shore: think again
+    }
+  }
+
   _updateCombat(dt) {
     if (!this._combatActive) return
 
     const pp = this.camera.position
-    const SEP_DIST  = 12
-    const ZIG_FREQ  = 1.2   // radians/s
-    const ZIG_AMP   = 6.0   // lateral force magnitude
-    const MAX_SPEED = 9
-    const TURRET_TURN = Math.PI / 4          // radians/s (45°/s)
-    const TURRET_AIM  = 10 * Math.PI / 180   // fires only when within 10° of the player
+    this._trackPlayer(dt)
 
     for (const enemy of this._combatEnemies) {
       const toPX = pp.x - enemy.x, toPZ = pp.z - enemy.z
-      const distToPlayer = Math.hypot(toPX, toPZ) || 1
-      const chX = toPX / distToPlayer, chZ = toPZ / distToPlayer
+      const dist = Math.hypot(toPX, toPZ)
+      const sees = this._tankSees(enemy.x, enemy.z)
 
-      // Chase — not a paramotor in the air: ground vehicles can't follow it, so they slow to a halt
-      // and only shoot (owner decision 2026-11-07)
-      const chasing = this._travelMode !== 'paramotor'
-      let forceX = chasing ? chX * 10.0 : -enemy.vx * 2
-      let forceZ = chasing ? chZ * 10.0 : -enemy.vz * 2
+      // Turret turns towards the player at a limited rate
+      const aimDiff = angleDiff(Math.atan2(toPX, toPZ), enemy.turretYaw)
+      enemy.turretYaw += Math.sign(aimDiff) * Math.min(Math.abs(aimDiff), TURRET_TURN * dt)
+      enemy.fireTimer = Math.max(0, enemy.fireTimer - dt)
 
-      // Zig-zag: perpendicular to chase direction
-      enemy.zigPhase += ZIG_FREQ * dt
-      const zigAmt = chasing ? Math.sin(enemy.zigPhase) * ZIG_AMP : 0
-      forceX += -chZ * zigAmt
-      forceZ +=  chX * zigAmt
-
-      // Missile evasion
-      for (const m of this._playerMissiles) {
-        const dist = Math.hypot(m.x - enemy.x, m.z - enemy.z)
-        if (dist < 30) {
-          const mspd = Math.hypot(m.vx, m.vz) || 1
-          const weight = (30 - dist) / 30
-          forceX += (-m.vz / mspd) * weight * 20.0
-          forceZ += ( m.vx / mspd) * weight * 20.0
-        }
-      }
-
-      // Separation from other enemies
-      for (const other of this._combatEnemies) {
-        if (other.id === enemy.id) continue
-        const dx = enemy.x - other.x, dz = enemy.z - other.z
-        const d = Math.hypot(dx, dz) || 0.001
-        if (d < SEP_DIST) {
-          const push = (SEP_DIST - d) / SEP_DIST * 15.0
-          forceX += (dx / d) * push
-          forceZ += (dz / d) * push
-        }
-      }
-
-      enemy.vx += forceX * dt
-      enemy.vz += forceZ * dt
-      const espd = Math.hypot(enemy.vx, enemy.vz)
-      if (espd > MAX_SPEED) { enemy.vx = enemy.vx / espd * MAX_SPEED; enemy.vz = enemy.vz / espd * MAX_SPEED }
-
-      const ox = enemy.x, oz = enemy.z
-      enemy.x += enemy.vx * dt
-      enemy.z += enemy.vz * dt
-      this._keepEnemyOutOfSea(enemy, ox, oz)
-      const eh = sampleHeight(enemy.x, enemy.z)
-
-      // Smooth heading toward velocity direction — max 1.2 rad/s
-      if (espd > 0.5) {
-        const desiredHeading = Math.atan2(enemy.vx, enemy.vz)
-        let diff = desiredHeading - enemy.heading
-        if (diff > Math.PI)  diff -= Math.PI * 2
-        if (diff < -Math.PI) diff += Math.PI * 2
-        enemy.heading += Math.sign(diff) * Math.min(Math.abs(diff), 1.2 * dt)
-      }
+      this._thinkTank(enemy, dt, dist, sees, Math.abs(aimDiff) <= TURRET_AIM)
+      this._driveTank(enemy, dt, dist)
 
       const meshes = this._combatEnemyMeshes.get(enemy.id)
       if (meshes) {
+        const eh = sampleHeight(enemy.x, enemy.z)
         meshes.body.position.set(enemy.x, eh + 0.55, enemy.z)
         meshes.body.rotation.y = enemy.heading
-      }
-
-      // Turret turns towards the player at a limited rate
-      let aimDiff = Math.atan2(toPX, toPZ) - enemy.turretYaw
-      aimDiff = Math.atan2(Math.sin(aimDiff), Math.cos(aimDiff))
-      enemy.turretYaw += Math.sign(aimDiff) * Math.min(Math.abs(aimDiff), TURRET_TURN * dt)
-      if (meshes) {
         meshes.turret.position.set(enemy.x, eh + 1.15, enemy.z)
         meshes.turret.rotation.y = enemy.turretYaw
-      }
-
-      // Reloaded shots wait until the turret is on target
-      enemy.fireTimer = Math.max(0, enemy.fireTimer - dt)
-      if (enemy.fireTimer === 0 && Math.abs(aimDiff) <= TURRET_AIM) {
-        enemy.fireTimer = 3.0 + Math.random() * 2.0
-        this._fireEnemyMissileFrom(enemy)
       }
     }
 
@@ -1635,7 +1759,9 @@ export class GameEngine {
       const gh = sampleHeight(m.x, m.z)
       let hitId = null
       for (const enemy of this._combatEnemies) {
-        if (Math.hypot(m.x - enemy.x, m.z - enemy.z) < 2.5) { hitId = enemy.id; break }
+        // Not when it passes well overhead, so a tank behind a rise is safe there
+        if (Math.hypot(m.x - enemy.x, m.z - enemy.z) < 2.5 &&
+            Math.abs(m.y - sampleHeight(enemy.x, enemy.z) - 0.8) < 3) { hitId = enemy.id; break }
       }
 
       if (hitId !== null) {
@@ -1680,21 +1806,34 @@ export class GameEngine {
     }
   }
 
+  // Aimed at where the player will be if they carry on as they are, allowing for the missile's fall,
+  // with an error that grows with distance
   _fireEnemyMissileFrom(enemy) {
-    const cp = this.camera.position
-    this._audio?.playEnemyFire(Math.hypot(enemy.x - cp.x, enemy.z - cp.z))
+    const pp = this.camera.position
+    this._audio?.playEnemyFire(Math.hypot(enemy.x - pp.x, enemy.z - pp.z))
     const mGeo = new THREE.SphereGeometry(0.18, 6, 6)
     const mesh = new THREE.Mesh(mGeo, this._missileMat)
-    const pp = this.camera.position
-    const eh = sampleHeight(enemy.x, enemy.z) + 1.15
-    const dx = pp.x - enemy.x, dy = (pp.y + 0.5) - eh, dz = pp.z - enemy.z
-    const dist = Math.hypot(dx, dy, dz) || 1
-    mesh.position.set(enemy.x, eh, enemy.z)
+    const y = sampleHeight(enemy.x, enemy.z) + TANK_EYE
+    const track = this._playerTrack ?? { vx: 0, vy: 0, vz: 0 }
+    const flying = this._travelMode === 'paramotor'
+    const eye = pp.y - sampleHeight(pp.x, pp.z)
+
+    let tx = pp.x, ty = pp.y, tz = pp.z, t = 0
+    for (let i = 0; i < 3; i++) {
+      t = Math.max(0.1, Math.hypot(tx - enemy.x, tz - enemy.z) / ENEMY_MISSILE_SPEED)
+      tx = pp.x + track.vx * t; tz = pp.z + track.vz * t
+      ty = flying ? pp.y + track.vy * t : sampleHeight(tx, tz) + eye
+    }
+    const spread = (1 + Math.hypot(tx - enemy.x, tz - enemy.z) * 0.035) * (flying ? 2.5 : 1)   // a flier is harder to hit
+    tx += (Math.random() * 2 - 1) * spread
+    tz += (Math.random() * 2 - 1) * spread
+
+    mesh.position.set(enemy.x, y, enemy.z)
     this.scene.add(mesh)
     this._enemyMissiles.push({
       mesh, geo: mGeo,
-      x: enemy.x, y: eh, z: enemy.z,
-      vx: dx / dist * 28, vy: dy / dist * 28, vz: dz / dist * 28,
+      x: enemy.x, y, z: enemy.z,
+      vx: (tx - enemy.x) / t, vy: (ty - y + 0.5 * MISSILE_GRAVITY * t * t) / t, vz: (tz - enemy.z) / t,
     })
   }
 
